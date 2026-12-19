@@ -6,18 +6,5 @@
       "Bash(mkdir -p *)"
     ],
     "deny": []
-  },
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PROJECT_DIR}\"/hooks/on-git-push.sh"
-          }
-        ]
-      }
-    ]
   }
 }
