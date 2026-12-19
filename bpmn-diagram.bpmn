@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Definitions_audit" targetNamespace="https://github.com/pmackowka/web-audit">
+<bpmn:collaboration id="Collab">
+<bpmn:participant id="Pool_analyst" name="Analityk" processRef="P_analyst" />
+<bpmn:participant id="Pool_agent" name="🤖 Agent AI: ocena (niedeterministyczna)" processRef="P_agent" />
+<bpmn:participant id="Pool_audit" name="⚙️ Audyt w kodzie (deterministyczne reguły)" processRef="P_audit" />
+<bpmn:participant id="Pool_site" name="Audytowana strona (produkcja)" />
+<bpmn:messageFlow id="m_0" name="/analytics-audit" sourceRef="a_cmd" targetRef="g_start" />
+<bpmn:messageFlow id="m_1" name="make audit z URL" sourceRef="a_make" targetRef="s_start" />
+<bpmn:messageFlow id="m_2" name="audit.py" sourceRef="g_run" targetRef="s_start" />
+<bpmn:messageFlow id="m_3" name="raport bez oceny" sourceRef="s_end" targetRef="g_wait" />
+<bpmn:messageFlow id="m_4" name="raport z oceną" sourceRef="g_end" targetRef="a_wait" />
+<bpmn:messageFlow id="m_5" name="raport z kodu" sourceRef="s_end" targetRef="a_wait" />
+<bpmn:messageFlow id="m_6" name="wizyta" sourceRef="s_a" targetRef="Pool_site" />
+<bpmn:messageFlow id="m_7" name="odmowa i akceptacja" sourceRef="s_bc" targetRef="Pool_site" />
+<bpmn:messageFlow id="m_8" name="kliknięcia w sklepie" sourceRef="s_shop" targetRef="Pool_site" />
+</bpmn:collaboration>
+<bpmn:process id="P_analyst" isExecutable="false">
+<bpmn:startEvent id="a_start" name="Potrzebny audyt strony"><bpmn:outgoing>f_0</bpmn:outgoing></bpmn:startEvent>
+<bpmn:exclusiveGateway id="a_gw" name="Z oceną agenta?"><bpmn:incoming>f_0</bpmn:incoming><bpmn:outgoing>f_1</bpmn:outgoing><bpmn:outgoing>f_2</bpmn:outgoing></bpmn:exclusiveGateway>
+<bpmn:sendTask id="a_cmd" name="Wpisz /analytics-audit"><bpmn:incoming>f_1</bpmn:incoming><bpmn:outgoing>f_3</bpmn:outgoing></bpmn:sendTask>
+<bpmn:sendTask id="a_make" name="Uruchom make audit"><bpmn:incoming>f_2</bpmn:incoming><bpmn:outgoing>f_4</bpmn:outgoing></bpmn:sendTask>
+<bpmn:exclusiveGateway id="a_join"><bpmn:incoming>f_3</bpmn:incoming><bpmn:incoming>f_4</bpmn:incoming><bpmn:outgoing>f_5</bpmn:outgoing></bpmn:exclusiveGateway>
+<bpmn:intermediateCatchEvent id="a_wait" name="Raport gotowy"><bpmn:incoming>f_5</bpmn:incoming><bpmn:outgoing>f_6</bpmn:outgoing><bpmn:messageEventDefinition id="a_wait_def" /></bpmn:intermediateCatchEvent>
+<bpmn:userTask id="a_read" name="Przeczytaj raport"><bpmn:incoming>f_6</bpmn:incoming><bpmn:outgoing>f_7</bpmn:outgoing></bpmn:userTask>
+<bpmn:exclusiveGateway id="a_gw2" name="Są wnioski agenta?"><bpmn:incoming>f_7</bpmn:incoming><bpmn:outgoing>f_8</bpmn:outgoing><bpmn:outgoing>f_9</bpmn:outgoing></bpmn:exclusiveGateway>
+<bpmn:userTask id="a_check" name="Sprawdź wnioski w dowodach"><bpmn:incoming>f_8</bpmn:incoming><bpmn:outgoing>f_10</bpmn:outgoing></bpmn:userTask>
+<bpmn:exclusiveGateway id="a_join2"><bpmn:incoming>f_9</bpmn:incoming><bpmn:incoming>f_10</bpmn:incoming><bpmn:outgoing>f_11</bpmn:outgoing></bpmn:exclusiveGateway>
+<bpmn:endEvent id="a_end" name="Audyt przejrzany"><bpmn:incoming>f_11</bpmn:incoming></bpmn:endEvent>
+<bpmn:sequenceFlow id="f_0" sourceRef="a_start" targetRef="a_gw" />
+<bpmn:sequenceFlow id="f_1" name="tak" sourceRef="a_gw" targetRef="a_cmd" />
+<bpmn:sequenceFlow id="f_2" name="nie" sourceRef="a_gw" targetRef="a_make" />
+<bpmn:sequenceFlow id="f_3" sourceRef="a_cmd" targetRef="a_join" />
+<bpmn:sequenceFlow id="f_4" sourceRef="a_make" targetRef="a_join" />
+<bpmn:sequenceFlow id="f_5" sourceRef="a_join" targetRef="a_wait" />
+<bpmn:sequenceFlow id="f_6" sourceRef="a_wait" targetRef="a_read" />
+<bpmn:sequenceFlow id="f_7" sourceRef="a_read" targetRef="a_gw2" />
+<bpmn:sequenceFlow id="f_8" name="tak" sourceRef="a_gw2" targetRef="a_check" />
+<bpmn:sequenceFlow id="f_9" name="nie" sourceRef="a_gw2" targetRef="a_join2" />
+<bpmn:sequenceFlow id="f_10" sourceRef="a_check" targetRef="a_join2" />
+<bpmn:sequenceFlow id="f_11" sourceRef="a_join2" targetRef="a_end" />
+</bpmn:process>
+<bpmn:process id="P_agent" isExecutable="false">
+<bpmn:startEvent id="g_start" name="Komenda od analityka"><bpmn:outgoing>f_12</bpmn:outgoing><bpmn:messageEventDefinition id="g_start_def" /></bpmn:startEvent>
+<bpmn:sendTask id="g_run" name="Uruchom audit.py"><bpmn:incoming>f_12</bpmn:incoming><bpmn:outgoing>f_13</bpmn:outgoing></bpmn:sendTask>
+<bpmn:intermediateCatchEvent id="g_wait" name="Dane zebrane"><bpmn:incoming>f_13</bpmn:incoming><bpmn:outgoing>f_14</bpmn:outgoing><bpmn:messageEventDefinition id="g_wait_def" /></bpmn:intermediateCatchEvent>
+<bpmn:task id="g_verify" name="🤖 Zweryfikuj dane i dowody"><bpmn:incoming>f_14</bpmn:incoming><bpmn:outgoing>f_15</bpmn:outgoing></bpmn:task>
+<bpmn:task id="g_write" name="🤖 Zapisz ocenę ze znaleziskami"><bpmn:incoming>f_15</bpmn:incoming><bpmn:outgoing>f_16</bpmn:outgoing><bpmn:dataOutputAssociation id="d_4"><bpmn:targetRef>g_find</bpmn:targetRef></bpmn:dataOutputAssociation></bpmn:task>
+<bpmn:serviceTask id="g_rebuild" name="⚙️ Odbuduj i otwórz raport"><bpmn:incoming>f_16</bpmn:incoming><bpmn:outgoing>f_17</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:endEvent id="g_end" name="🤖 Raport z oceną"><bpmn:incoming>f_17</bpmn:incoming><bpmn:messageEventDefinition id="g_end_def" /></bpmn:endEvent>
+<bpmn:dataStoreReference id="g_find" name="findings.json"></bpmn:dataStoreReference>
+<bpmn:sequenceFlow id="f_12" sourceRef="g_start" targetRef="g_run" />
+<bpmn:sequenceFlow id="f_13" sourceRef="g_run" targetRef="g_wait" />
+<bpmn:sequenceFlow id="f_14" sourceRef="g_wait" targetRef="g_verify" />
+<bpmn:sequenceFlow id="f_15" sourceRef="g_verify" targetRef="g_write" />
+<bpmn:sequenceFlow id="f_16" sourceRef="g_write" targetRef="g_rebuild" />
+<bpmn:sequenceFlow id="f_17" sourceRef="g_rebuild" targetRef="g_end" />
+</bpmn:process>
+<bpmn:process id="P_audit" isExecutable="false">
+<bpmn:startEvent id="s_start" name="Uruchomienie z adresem"><bpmn:outgoing>f_18</bpmn:outgoing><bpmn:messageEventDefinition id="s_start_def" /></bpmn:startEvent>
+<bpmn:serviceTask id="s_a" name="⚙️ Przebieg A: bez decyzji o zgodach"><bpmn:incoming>f_18</bpmn:incoming><bpmn:outgoing>f_19</bpmn:outgoing><bpmn:dataOutputAssociation id="d_0"><bpmn:targetRef>s_raw</bpmn:targetRef></bpmn:dataOutputAssociation></bpmn:serviceTask>
+<bpmn:exclusiveGateway id="s_gw1" name="Baner ma przyciski?"><bpmn:incoming>f_19</bpmn:incoming><bpmn:outgoing>f_20</bpmn:outgoing><bpmn:outgoing>f_21</bpmn:outgoing></bpmn:exclusiveGateway>
+<bpmn:serviceTask id="s_bc" name="⚙️ Przebiegi B i C: odmowa i akceptacja"><bpmn:incoming>f_20</bpmn:incoming><bpmn:outgoing>f_22</bpmn:outgoing><bpmn:dataOutputAssociation id="d_1"><bpmn:targetRef>s_raw</bpmn:targetRef></bpmn:dataOutputAssociation></bpmn:serviceTask>
+<bpmn:exclusiveGateway id="s_gw2" name="Rozpoznany sklep?"><bpmn:incoming>f_22</bpmn:incoming><bpmn:outgoing>f_23</bpmn:outgoing><bpmn:outgoing>f_24</bpmn:outgoing></bpmn:exclusiveGateway>
+<bpmn:serviceTask id="s_shop" name="⚙️ Ścieżka w C: od listy do kasy"><bpmn:incoming>f_23</bpmn:incoming><bpmn:outgoing>f_25</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:boundaryEvent id="s_err" name="Blokada" attachedToRef="s_shop"><bpmn:outgoing>f_26</bpmn:outgoing><bpmn:errorEventDefinition id="s_err_def" /></bpmn:boundaryEvent>
+<bpmn:exclusiveGateway id="s_join"><bpmn:incoming>f_21</bpmn:incoming><bpmn:incoming>f_24</bpmn:incoming><bpmn:incoming>f_25</bpmn:incoming><bpmn:incoming>f_26</bpmn:incoming><bpmn:outgoing>f_27</bpmn:outgoing></bpmn:exclusiveGateway>
+<bpmn:serviceTask id="s_calc" name="⚙️ Policz zgody, zdarzenia i wynik"><bpmn:incoming>f_27</bpmn:incoming><bpmn:outgoing>f_28</bpmn:outgoing><bpmn:property id="p_2" name="__targetRef_placeholder" /><bpmn:dataInputAssociation id="d_2"><bpmn:sourceRef>s_raw</bpmn:sourceRef><bpmn:targetRef>p_2</bpmn:targetRef></bpmn:dataInputAssociation></bpmn:serviceTask>
+<bpmn:serviceTask id="s_html" name="⚙️ Zbuduj plansze i raport HTML"><bpmn:incoming>f_28</bpmn:incoming><bpmn:outgoing>f_29</bpmn:outgoing><bpmn:dataOutputAssociation id="d_3"><bpmn:targetRef>s_rep</bpmn:targetRef></bpmn:dataOutputAssociation></bpmn:serviceTask>
+<bpmn:endEvent id="s_end" name="⚙️ Raport z kodu gotowy"><bpmn:incoming>f_29</bpmn:incoming><bpmn:messageEventDefinition id="s_end_def" /></bpmn:endEvent>
+<bpmn:dataStoreReference id="s_raw" name="raw/ (HAR, dataLayer)"></bpmn:dataStoreReference>
+<bpmn:dataStoreReference id="s_rep" name="reports/ (JSON, HTML)"></bpmn:dataStoreReference>
+<bpmn:sequenceFlow id="f_18" sourceRef="s_start" targetRef="s_a" />
+<bpmn:sequenceFlow id="f_19" sourceRef="s_a" targetRef="s_gw1" />
+<bpmn:sequenceFlow id="f_20" name="tak" sourceRef="s_gw1" targetRef="s_bc" />
+<bpmn:sequenceFlow id="f_21" name="nie" sourceRef="s_gw1" targetRef="s_join" />
+<bpmn:sequenceFlow id="f_22" sourceRef="s_bc" targetRef="s_gw2" />
+<bpmn:sequenceFlow id="f_23" name="tak" sourceRef="s_gw2" targetRef="s_shop" />
+<bpmn:sequenceFlow id="f_24" name="nie" sourceRef="s_gw2" targetRef="s_join" />
+<bpmn:sequenceFlow id="f_25" sourceRef="s_shop" targetRef="s_join" />
+<bpmn:sequenceFlow id="f_26" sourceRef="s_err" targetRef="s_join" />
+<bpmn:sequenceFlow id="f_27" sourceRef="s_join" targetRef="s_calc" />
+<bpmn:sequenceFlow id="f_28" sourceRef="s_calc" targetRef="s_html" />
+<bpmn:sequenceFlow id="f_29" sourceRef="s_html" targetRef="s_end" />
+</bpmn:process>
+<bpmndi:BPMNDiagram id="Diagram"><bpmndi:BPMNPlane id="Plane" bpmnElement="Collab">
+<bpmndi:BPMNShape id="Pool_analyst_di" bpmnElement="Pool_analyst" isHorizontal="true"><dc:Bounds x="160" y="0" width="2090" height="260" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="Pool_agent_di" bpmnElement="Pool_agent" isHorizontal="true"><dc:Bounds x="160" y="320" width="2090" height="240" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="Pool_audit_di" bpmnElement="Pool_audit" isHorizontal="true"><dc:Bounds x="160" y="620" width="2090" height="340" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="Pool_site_di" bpmnElement="Pool_site" isHorizontal="true"><dc:Bounds x="160" y="1040" width="2090" height="60" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_start_di" bpmnElement="a_start"><dc:Bounds x="242" y="82" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="198" y="122" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_gw_di" bpmnElement="a_gw" isMarkerVisible="true"><dc:Bounds x="335" y="75" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="298" y="48" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_cmd_di" bpmnElement="a_cmd"><dc:Bounds x="420" y="20" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_make_di" bpmnElement="a_make"><dc:Bounds x="420" y="140" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_join_di" bpmnElement="a_join" isMarkerVisible="true"><dc:Bounds x="615" y="75" width="50" height="50" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_wait_di" bpmnElement="a_wait"><dc:Bounds x="1682" y="82" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="1560" y="122" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_read_di" bpmnElement="a_read"><dc:Bounds x="1770" y="60" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_gw2_di" bpmnElement="a_gw2" isMarkerVisible="true"><dc:Bounds x="1915" y="75" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="1878" y="48" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_check_di" bpmnElement="a_check"><dc:Bounds x="1980" y="155" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_join2_di" bpmnElement="a_join2" isMarkerVisible="true"><dc:Bounds x="2085" y="75" width="50" height="50" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="a_end_di" bpmnElement="a_end"><dc:Bounds x="2152" y="82" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="2108" y="122" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="g_start_di" bpmnElement="g_start"><dc:Bounds x="542" y="402" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="498" y="440" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="g_run_di" bpmnElement="g_run"><dc:Bounds x="640" y="380" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="g_wait_di" bpmnElement="g_wait"><dc:Bounds x="1082" y="402" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="968" y="442" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="g_verify_di" bpmnElement="g_verify"><dc:Bounds x="1160" y="380" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="g_write_di" bpmnElement="g_write"><dc:Bounds x="1300" y="380" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="g_rebuild_di" bpmnElement="g_rebuild"><dc:Bounds x="1440" y="380" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="g_end_di" bpmnElement="g_end"><dc:Bounds x="1582" y="402" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="1538" y="442" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="g_find_di" bpmnElement="g_find"><dc:Bounds x="1325" y="490" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="1380" y="508" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_start_di" bpmnElement="s_start"><dc:Bounds x="332" y="722" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="230" y="762" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_a_di" bpmnElement="s_a"><dc:Bounds x="420" y="700" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_gw1_di" bpmnElement="s_gw1" isMarkerVisible="true"><dc:Bounds x="575" y="715" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="470" y="668" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_bc_di" bpmnElement="s_bc"><dc:Bounds x="680" y="700" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_gw2_di" bpmnElement="s_gw2" isMarkerVisible="true"><dc:Bounds x="835" y="715" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="798" y="682" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_shop_di" bpmnElement="s_shop"><dc:Bounds x="940" y="700" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_err_di" bpmnElement="s_err"><dc:Bounds x="1002" y="762" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="905" y="794" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_join_di" bpmnElement="s_join" isMarkerVisible="true"><dc:Bounds x="1085" y="715" width="50" height="50" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_calc_di" bpmnElement="s_calc"><dc:Bounds x="1180" y="700" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_html_di" bpmnElement="s_html"><dc:Bounds x="1340" y="700" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_end_di" bpmnElement="s_end"><dc:Bounds x="1502" y="722" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="1458" y="762" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_raw_di" bpmnElement="s_raw"><dc:Bounds x="575" y="865" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="538" y="919" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="s_rep_di" bpmnElement="s_rep"><dc:Bounds x="1365" y="865" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="1328" y="919" width="124" height="28" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNEdge id="d_0_di" bpmnElement="d_0"><di:waypoint x="500" y="780" /><di:waypoint x="500" y="890" /><di:waypoint x="575" y="890" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="d_1_di" bpmnElement="d_1"><di:waypoint x="690" y="780" /><di:waypoint x="690" y="875" /><di:waypoint x="625" y="875" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="d_2_di" bpmnElement="d_2"><di:waypoint x="625" y="905" /><di:waypoint x="1230" y="905" /><di:waypoint x="1230" y="780" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="d_3_di" bpmnElement="d_3"><di:waypoint x="1390" y="780" /><di:waypoint x="1390" y="865" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="d_4_di" bpmnElement="d_4"><di:waypoint x="1350" y="460" /><di:waypoint x="1350" y="490" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_0_di" bpmnElement="f_0"><di:waypoint x="278" y="100" /><di:waypoint x="335" y="100" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_1_di" bpmnElement="f_1"><di:waypoint x="360" y="75" /><di:waypoint x="360" y="60" /><di:waypoint x="420" y="60" /><bpmndi:BPMNLabel><dc:Bounds x="368" y="60" width="24" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_2_di" bpmnElement="f_2"><di:waypoint x="360" y="125" /><di:waypoint x="360" y="180" /><di:waypoint x="420" y="180" /><bpmndi:BPMNLabel><dc:Bounds x="368" y="145" width="24" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_3_di" bpmnElement="f_3"><di:waypoint x="520" y="45" /><di:waypoint x="640" y="45" /><di:waypoint x="640" y="75" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_4_di" bpmnElement="f_4"><di:waypoint x="520" y="180" /><di:waypoint x="640" y="180" /><di:waypoint x="640" y="125" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_5_di" bpmnElement="f_5"><di:waypoint x="665" y="100" /><di:waypoint x="1682" y="100" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_6_di" bpmnElement="f_6"><di:waypoint x="1718" y="100" /><di:waypoint x="1770" y="100" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_7_di" bpmnElement="f_7"><di:waypoint x="1870" y="100" /><di:waypoint x="1915" y="100" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_8_di" bpmnElement="f_8"><di:waypoint x="1940" y="125" /><di:waypoint x="1940" y="195" /><di:waypoint x="1980" y="195" /><bpmndi:BPMNLabel><dc:Bounds x="1948" y="153" width="24" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_9_di" bpmnElement="f_9"><di:waypoint x="1965" y="100" /><di:waypoint x="2085" y="100" /><bpmndi:BPMNLabel><dc:Bounds x="1973" y="80" width="24" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_10_di" bpmnElement="f_10"><di:waypoint x="2080" y="195" /><di:waypoint x="2110" y="195" /><di:waypoint x="2110" y="125" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_11_di" bpmnElement="f_11"><di:waypoint x="2135" y="100" /><di:waypoint x="2152" y="100" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_12_di" bpmnElement="f_12"><di:waypoint x="578" y="420" /><di:waypoint x="640" y="420" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_13_di" bpmnElement="f_13"><di:waypoint x="740" y="420" /><di:waypoint x="1082" y="420" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_14_di" bpmnElement="f_14"><di:waypoint x="1118" y="420" /><di:waypoint x="1160" y="420" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_15_di" bpmnElement="f_15"><di:waypoint x="1260" y="420" /><di:waypoint x="1300" y="420" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_16_di" bpmnElement="f_16"><di:waypoint x="1400" y="420" /><di:waypoint x="1440" y="420" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_17_di" bpmnElement="f_17"><di:waypoint x="1540" y="420" /><di:waypoint x="1582" y="420" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_18_di" bpmnElement="f_18"><di:waypoint x="368" y="740" /><di:waypoint x="420" y="740" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_19_di" bpmnElement="f_19"><di:waypoint x="520" y="740" /><di:waypoint x="575" y="740" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_20_di" bpmnElement="f_20"><di:waypoint x="625" y="740" /><di:waypoint x="680" y="740" /><bpmndi:BPMNLabel><dc:Bounds x="633" y="720" width="24" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_21_di" bpmnElement="f_21"><di:waypoint x="600" y="715" /><di:waypoint x="600" y="660" /><di:waypoint x="1110" y="660" /><di:waypoint x="1110" y="715" /><bpmndi:BPMNLabel><dc:Bounds x="608" y="680" width="24" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_22_di" bpmnElement="f_22"><di:waypoint x="780" y="740" /><di:waypoint x="835" y="740" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_23_di" bpmnElement="f_23"><di:waypoint x="885" y="740" /><di:waypoint x="940" y="740" /><bpmndi:BPMNLabel><dc:Bounds x="893" y="720" width="24" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_24_di" bpmnElement="f_24"><di:waypoint x="860" y="765" /><di:waypoint x="860" y="840" /><di:waypoint x="1125" y="840" /><di:waypoint x="1125" y="750" /><bpmndi:BPMNLabel><dc:Bounds x="868" y="795" width="24" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_25_di" bpmnElement="f_25"><di:waypoint x="1040" y="740" /><di:waypoint x="1085" y="740" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_26_di" bpmnElement="f_26"><di:waypoint x="1020" y="798" /><di:waypoint x="1020" y="815" /><di:waypoint x="1095" y="815" /><di:waypoint x="1095" y="755" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_27_di" bpmnElement="f_27"><di:waypoint x="1135" y="740" /><di:waypoint x="1180" y="740" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_28_di" bpmnElement="f_28"><di:waypoint x="1280" y="740" /><di:waypoint x="1340" y="740" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_29_di" bpmnElement="f_29"><di:waypoint x="1440" y="740" /><di:waypoint x="1502" y="740" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="m_0_di" bpmnElement="m_0"><di:waypoint x="520" y="70" /><di:waypoint x="560" y="70" /><di:waypoint x="560" y="402" /><bpmndi:BPMNLabel><dc:Bounds x="566" y="290" width="100" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="m_1_di" bpmnElement="m_1"><di:waypoint x="470" y="220" /><di:waypoint x="470" y="290" /><di:waypoint x="310" y="290" /><di:waypoint x="310" y="740" /><di:waypoint x="332" y="740" /><bpmndi:BPMNLabel><dc:Bounds x="200" y="560" width="100" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="m_2_di" bpmnElement="m_2"><di:waypoint x="690" y="460" /><di:waypoint x="690" y="590" /><di:waypoint x="350" y="590" /><di:waypoint x="350" y="722" /><bpmndi:BPMNLabel><dc:Bounds x="520" y="570" width="100" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="m_3_di" bpmnElement="m_3"><di:waypoint x="1520" y="722" /><di:waypoint x="1520" y="590" /><di:waypoint x="1100" y="590" /><di:waypoint x="1100" y="438" /><bpmndi:BPMNLabel><dc:Bounds x="1270" y="570" width="100" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="m_4_di" bpmnElement="m_4"><di:waypoint x="1600" y="402" /><di:waypoint x="1600" y="290" /><di:waypoint x="1700" y="290" /><di:waypoint x="1700" y="118" /><bpmndi:BPMNLabel><dc:Bounds x="1502" y="270" width="100" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="m_5_di" bpmnElement="m_5"><di:waypoint x="1538" y="740" /><di:waypoint x="1750" y="740" /><di:waypoint x="1750" y="40" /><di:waypoint x="1700" y="40" /><di:waypoint x="1700" y="82" /><bpmndi:BPMNLabel><dc:Bounds x="1758" y="560" width="100" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="m_6_di" bpmnElement="m_6"><di:waypoint x="450" y="780" /><di:waypoint x="450" y="1040" /><bpmndi:BPMNLabel><dc:Bounds x="345" y="990" width="100" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="m_7_di" bpmnElement="m_7"><di:waypoint x="730" y="780" /><di:waypoint x="730" y="1040" /><bpmndi:BPMNLabel><dc:Bounds x="738" y="990" width="100" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="m_8_di" bpmnElement="m_8"><di:waypoint x="970" y="780" /><di:waypoint x="970" y="1040" /><bpmndi:BPMNLabel><dc:Bounds x="978" y="990" width="100" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+</bpmndi:BPMNPlane></bpmndi:BPMNDiagram>
+</bpmn:definitions>
