@@ -30,6 +30,7 @@ from playwright.sync_api import sync_playwright
 
 from evidence import render_evidence
 from report import render_report
+from shop import LINKS_JS, PAGE_KIND_JS, link_candidates, same_origin
 
 ROOT = Path(__file__).parent
 REPORTS = ROOT / "reports"
@@ -358,7 +359,7 @@ def safe_eval(page, js):
             return None
 
 
-def run_pass(browser, url: str, mode: str, out: Path, mask_texts: list[str], extra_urls: list[str]) -> dict:
+def run_pass(browser, url: str, mode: str, out: Path, mask_texts: list[str], extra_urls: list[str], selection=None) -> dict:
     raw = out / "raw" / mode
     raw.mkdir(parents=True, exist_ok=True)
     context = browser.new_context(locale="pl-PL", viewport=VIEWPORT, record_har_path=raw / "network.har",
@@ -380,7 +381,7 @@ def run_pass(browser, url: str, mode: str, out: Path, mask_texts: list[str], ext
     page = context.new_page()
     res = {"mode": mode, "final_url": url, "click": None, "buttons": {"reject": None, "accept": None}, "cmp_ui": None,
            "datalayer": [], "globals": {}, "storage": {}, "cookies": [], "requests": requests, "errors": [],
-           "consent": {"before": None, "after": None}}
+           "consent": {"before": None, "after": None}, "selection": selection or {"list": None, "product": None}}
     try:
         _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase)
     finally:  # dane częściowe i HAR zapisują się także po błędzie
@@ -414,10 +415,15 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
             res["errors"].append("Odmowa pominięta: panel nie potwierdził wyłączonych zgód")
         wait_idle(page, 4)  # po kliknięciu CMP bywa przeładowuje stronę — safe_eval to obsługuje
 
-    safe_eval(page, SCROLL_JS)
-    page.wait_for_timeout(4000)
+    scroll_and_settle(page)
 
-    res["datalayer"] = [{"url": page.url, "datalayer": safe_eval(page, DATALAYER_JS)}]  # dataLayer znika po nawigacji
+    page_type = safe_eval(page, PAGE_KIND_JS) or "unknown"
+    record_page(page, res, 0, page_type if page_type != "unknown" else "home")
+    if mode == "A" and page_type in ("list", "product"):
+        res["selection"][page_type] = page.url
+    candidates = extra_urls
+    if mode == "A" and not extra_urls:
+        candidates = link_candidates(safe_eval(page, LINKS_JS) or [], page.url, mask_texts)
     if res["click"]:
         res["consent"]["after"] = safe_eval(page, CONSENT_STATE_JS)
     else:
@@ -427,17 +433,50 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
     res["globals"] = safe_eval(page, GLOBALS_JS) or {}
     if mode == "A":
         res["privacy"] = check_privacy(page, context, mask_texts)
-    # Kolejne strony (np. kategoria, produkt) w tym samym kontekście — jak wpisanie adresu przez odwiedzającego.
-    for extra in extra_urls:
-        try:
-            page.goto(extra, wait_until="load", timeout=60_000)
-            wait_idle(page, 8)
-            safe_eval(page, SCROLL_JS)
-            page.wait_for_timeout(4000)
-            res["datalayer"].append({"url": page.url, "datalayer": safe_eval(page, DATALAYER_JS)})
-        except Exception as e:
-            res["errors"].append(f"{extra}: {type(e).__name__}")
+    # Tylko A rozpoznaje typy stron; B i C dostają wybrane adresy lub jawne EXTRA.
+    for extra in candidates:
+        if mode == "A" and not extra_urls and all(res["selection"].values()):
+            break
+        kind = visit_page(page, res, extra, res["final_url"] if mode == "A" and not extra_urls else None)
+        if mode == "A" and kind in ("list", "product") and not res["selection"][kind]:
+            res["selection"][kind] = page.url
     res["storage"] = safe_eval(page, STORAGE_JS) or {}
+
+
+
+def scroll_and_settle(page):
+    safe_eval(page, SCROLL_JS)
+    page.wait_for_timeout(4000)
+
+
+def record_page(page, res, start: int, kind: str) -> None:
+    res["datalayer"].append({"url": page.url, "page_type": kind, "request_start": start,
+                             "request_end": len(res["requests"]), "datalayer": safe_eval(page, DATALAYER_JS)})
+
+
+def visit_page(page, res, url: str, origin: str | None = None) -> str:
+    start = len(res["requests"])
+    def navigation_guard(route):
+        request = route.request
+        if request.is_navigation_request() and request.frame == page.main_frame and not same_origin(request.url, origin):
+            route.abort()
+        else:
+            route.continue_()
+    if origin:
+        page.route("**/*", navigation_guard)
+    try:
+        page.goto(url, wait_until="load", timeout=60_000)
+        wait_idle(page, 8)
+        scroll_and_settle(page)
+        kind = safe_eval(page, PAGE_KIND_JS) or "unknown"
+        record_page(page, res, start, kind)
+        return kind
+    except Exception as e:
+        res["errors"].append(f"{url}: {type(e).__name__}")
+        return "unknown"
+    finally:
+        if origin:
+            page.unroute("**/*", navigation_guard)
 
 
 # Linki, których nie otwieramy nawet GET-em: mogą zmienić stan albo zużyć jednorazowy link.
@@ -484,14 +523,14 @@ def base_domain(host: str) -> str:
 def ga4_hits(requests: list[dict]) -> list[dict]:
     """Rozpisuje żądania GA4 /g/collect; POST z batchem = kilka zdarzeń, parametry wspólne w URL."""
     hits = []
-    for r in requests:
+    for index, r in enumerate(requests):
         if "/g/collect" not in r["url"]:
             continue
         shared = dict(parse_qsl(urlsplit(r["url"]).query))
         lines = [l for l in (r["post_body"] or "").split("\r\n") if l.strip()] or [""]
         for line in lines:
             params = {**shared, **dict(parse_qsl(line))}
-            hits.append({"t": r["t"], "phase": r["phase"], "host": r["host"], "params": params})
+            hits.append({"t": r["t"], "phase": r["phase"], "host": r["host"], "params": params, "request_index": index})
     return hits
 
 
@@ -1161,7 +1200,8 @@ def capture(url: str, out: Path, secrets: list[str], headed: bool, extra_urls: l
         for mode, kind in (("B", "reject"), ("C", "accept")):
             if passes["A"]["buttons"][kind]:
                 print(f"Przebieg {mode}: klik „{kind}”")
-                res = run_pass(browser, url, mode, out, secrets, extra_urls)
+                chosen = extra_urls or [u for u in passes["A"]["selection"].values() if u and u != passes["A"]["final_url"]]
+                res = run_pass(browser, url, mode, out, secrets, chosen, passes["A"]["selection"])
                 if res["click"]:
                     passes[mode] = res
                 else:  # przycisk nie pojawił się w tym przebiegu — nie udajemy „po odrzuceniu/akceptacji”
