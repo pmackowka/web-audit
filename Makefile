@@ -14,11 +14,12 @@ setup: ## Środowisko .venv, zależności i Chromium
 test: ## Testy parserów, bezpieczeństwa i renderera
 	uv run python -m unittest
 
-audit: ## Pasywny audyt (URL=... SLUG=... [EXTRA="url url"])
-	@test -n "$$URL" && test -n "$$SLUG" || { echo 'Podaj URL i SLUG'; exit 2; }
+audit: ## Pasywny audyt (URL=... [SLUG=...] [EXTRA="url url"])
+	@test -n "$$URL" || { echo 'Podaj URL'; exit 2; }
 	@read -r -a urls <<< "$$EXTRA"; args=(); \
 	for url in "$${urls[@]}"; do args+=(--extra-url "$$url"); done; \
-	uv run audit.py "$$URL" --slug "$$SLUG" "$${args[@]}"
+	if [[ -n "$$SLUG" ]]; then args+=(--slug "$$SLUG"); fi; \
+	uv run audit.py "$$URL" "$${args[@]}"
 
 rebuild: ## Odbudowa raportu z raw/ (SLUG=... [URL=...])
 	@test -n "$$SLUG" || { echo 'Podaj SLUG'; exit 2; }

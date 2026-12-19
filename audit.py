@@ -1077,10 +1077,15 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
     return v
 
 
+def default_slug(url: str) -> str:
+    """Nazwa folderu raportu z domeny, gdy nie podano --slug."""
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="Pasywny audyt analityki i prywatności strony WWW")
     ap.add_argument("url", nargs="?", help="adres strony (przy rebuildzie odczytywany z raw/, jeśli pominięty)")
-    ap.add_argument("--slug", required=True, help="nazwa firmy w ścieżce, np. acme")
+    ap.add_argument("--slug", help="nazwa w ścieżce raportu; domyślnie domena z adresu")
     ap.add_argument("--mask", action="append", default=[], help="tekst do zamaskowania (imię, e-mail); można powtarzać")
     ap.add_argument("--rebuild", action="store_true", help="zbuduj raport z istniejącego raw/ bez wczytywania strony")
     ap.add_argument("--extra-url", action="append", default=[],
@@ -1091,6 +1096,9 @@ def main():
     # Sekrety tylko z głównego URL (adresy --extra-url to publiczne strony sklepu, slug produktu to nie token).
     if not args.rebuild and not args.url:
         ap.error("Podaj URL audytowanej strony")
+    if args.url and "://" not in args.url:
+        args.url = "https://" + args.url
+    args.slug = args.slug or default_slug(args.url or "")
     if not re.fullmatch(r"[\w.-]+", args.slug) or args.slug in (".", ".."):
         ap.error("Slug może zawierać tylko litery, cyfry, kropki, myślniki i podkreślenia")
     secrets = find_secrets(args.url, args.mask) if args.url else args.mask

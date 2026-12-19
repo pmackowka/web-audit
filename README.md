@@ -1,5 +1,11 @@
 # web-audit
 
+```bash
+make audit-open URL=https://www.example.com
+```
+
+Jedna komenda: audyt strony, raport `reports/<data>-<domena>/report.html` i otwarcie go w Chrome (przed pierwszym uruchomieniem `make setup`). Raport z oceną audytora — lista poprawek od najważniejszej — powstaje w Claude Code: `/analytics-audit https://www.example.com`.
+
 Pasywny audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent Mode v2, zgody, ciasteczka, odbiorcy danych, wycieki tokenów i danych osobowych.
 
 ## Uruchomienie

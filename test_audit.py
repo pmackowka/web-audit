@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from audit import (CONSENT_STATE_JS, EMAIL_RE, check_privacy, click_consent_button, find_consent_buttons, find_secrets, ga4_hits, har_entries, leak_hits,
+from audit import (default_slug, CONSENT_STATE_JS, EMAIL_RE, check_privacy, click_consent_button, find_consent_buttons, find_secrets, ga4_hits, har_entries, leak_hits,
                    load_passes, make_masker, validate_ecommerce, classify_consent, privacy_score)
 from evidence import _snippets
 
@@ -269,6 +269,9 @@ class BrowserSafety(unittest.TestCase):
         self.assertEqual(privacy_score({"A": pas(urls, None)})[0], 100)
         self.assertEqual(privacy_score({"A": pas(urls, "Dostosuj → Zapisz (odmowa, 2 kliknięcia)")}),
                          (90, "brak „odrzuć” na 1. warstwie −10"))
+
+    def test_default_slug_from_domain(self):
+        self.assertEqual(default_slug("https://www.example.com/kategoria?x=1"), "example.com")
 
 
 if __name__ == "__main__":
