@@ -986,21 +986,6 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
         "tools": mask("; ".join(f"{t} ×{n}" for t, n in tools_seen.most_common())) or "brak",
     }
 
-    # GA4
-    ga_rows = []
-    for m, p in passes.items():
-        for h in p["ga4"]:
-            pr = h["params"]
-            extra = {k: val for k, val in pr.items() if k.startswith(("ep.", "epn.", "up.", "upn."))}
-            ga_rows.append([m, h["phase"], h["t"], pr.get("en"), pr.get("tid"), pr.get("cid"), pr.get("sid"),
-                            pr.get("dl") or "—", pr.get("dr") or "—", pr.get("gcs") or "—", pr.get("gcd") or "—",
-                            json.dumps(extra, ensure_ascii=False) if extra else "—"])
-    events = Counter((m, h["params"].get("en")) for m, p in passes.items() for h in p["ga4"])
-    v["ga4"] = {
-        "events": mask(", ".join(f"{m}: {e} ×{n}" for (m, e), n in sorted(events.items(), key=str))) or "brak",
-        "hits": table(["Przebieg", "Faza", "t [s]", "en", "tid", "cid", "sid", "dl", "dr", "gcs", "gcd", "ep./up."], ga_rows),
-    }
-
     # E-commerce: walidujemy przebieg z największą szansą na odpalone tagi (C po akceptacji, inaczej A)
     em = "C" if "C" in passes else "A"
     ec_rows, ec_seen = validate_ecommerce(passes[em]["datalayer"], passes[em]["ga4"])

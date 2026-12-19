@@ -152,10 +152,6 @@
     <li>Narzędzia wg żądań (wszystkie przebiegi): {{ r.tags.tools }}.</li>
   </ul>
 
-  <h2>GA4 — żądania collect</h2>
-  <p>Zdarzenia: {{ r.ga4.events }}</p>
-  {{ table(r.ga4.hits) }}
-
   <h2>Wycieki danych do zewnętrznych hostów</h2>
   <p class="small">Szukane: token z URL, e-maile, telefony w URL żądania, nagłówku Referer i body.</p>
   {{ table(r.leaks) }}
