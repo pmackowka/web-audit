@@ -14,7 +14,7 @@ setup: ## Środowisko .venv, zależności i Chromium
 test: ## Testy parserów, bezpieczeństwa i renderera
 	uv run python -m unittest
 
-audit: ## Pasywny audyt (URL=... [SLUG=...] [EXTRA="url url"])
+audit: ## Audyt (URL=... [SLUG=...] [EXTRA="url url"])
 	@test -n "$$URL" || { echo 'Podaj URL'; exit 2; }
 	@read -r -a urls <<< "$$EXTRA"; args=(); \
 	for url in "$${urls[@]}"; do args+=(--extra-url "$$url"); done; \

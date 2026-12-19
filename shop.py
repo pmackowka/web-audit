@@ -1,7 +1,7 @@
 """Rozpoznawanie stron sklepu na podstawie zawartości i linków."""
 
 import re
-from urllib.parse import urldefrag, urlsplit
+from urllib.parse import parse_qsl, urldefrag, urlsplit
 
 PAGE_KIND_JS = """() => {
   const types = value => (Array.isArray(value) ? value : [value]).map(v => typeof v === 'string' ? v.split('/').pop() : v);
@@ -17,10 +17,6 @@ PAGE_KIND_JS = """() => {
   const lists = entities.filter(node => types(node['@type']).includes('ItemList'));
   if (entities.some(node => types(node.mainEntity?.['@type']).includes('Product'))) return 'product';
   const productCards = document.querySelectorAll('[itemtype$="/Product"], [data-product-id]');
-  if (products.length === 1 && !lists.length) return 'product';
-  const productList = lists.some(node => Array.isArray(node.itemListElement) && node.itemListElement.some(item => types(item?.item?.['@type'] || item?.['@type']).includes('Product')));
-  if (productList || products.length > 1 || productCards.length > 1) return 'list';
-  if (productCards.length === 1 && Array.from(document.querySelectorAll('button')).some(button => /^(dodaj do koszyka|add to cart)$/i.test(button.innerText.trim()))) return 'product';
   // Jawna deklaracja typu w warstwie danych, niezależna od wystąpienia zdarzenia.
   const declared = new Set();
   for (const push of Array.isArray(window.dataLayer) ? window.dataLayer : []) {
@@ -31,12 +27,17 @@ PAGE_KIND_JS = """() => {
       if (/^(list|listingpage|listing_page|categorypage|category_page)$/i.test(value)) declared.add('list');
     }
   }
-  return declared.size === 1 ? [...declared][0] : 'unknown';
+  if (declared.size === 1) return [...declared][0];
+  if (products.length === 1 && !lists.length) return 'product';
+  const productList = lists.some(node => Array.isArray(node.itemListElement) && node.itemListElement.some(item => types(item?.item?.['@type'] || item?.['@type']).includes('Product')));
+  if (productList || products.length > 1 || productCards.length > 1) return 'list';
+  if (productCards.length === 1 && Array.from(document.querySelectorAll('button')).some(button => /^(dodaj do koszyka|add to cart)$/i.test(button.innerText.trim()))) return 'product';
+  return 'unknown';
 }"""
 
-LINKS_JS = """() => Array.from(document.querySelectorAll('a[href]')).map(a => ({
+LINKS_JS = """() => Array.from(document.querySelectorAll('a[href]:not([download]):not([role=button])')).map(a => ({
   url: a.href,
-  product: !!a.closest('[itemtype$="/Product"], [data-product-id]') || /\\b(?:zł|pln|eur|usd)\\b/i.test(a.innerText),
+  product: !!a.closest('[itemtype$="/Product"], [data-product-id]') || /(?:zł|pln|eur|usd)\\b/i.test(a.innerText || a.parentElement?.innerText || ''),
   navigation: !!a.closest('nav,[role=navigation]'),
   text: (a.innerText || a.getAttribute('aria-label') || '').trim().slice(0, 100)
 }))"""
@@ -48,7 +49,10 @@ LIST_HINT = re.compile(r"(?:kategor|category|catalog|kolekcj|collection|listing)
 
 
 def same_origin(url: str, origin: str) -> bool:
-    a, b = urlsplit(url), urlsplit(origin)
+    try:
+        a, b = urlsplit(url), urlsplit(origin)
+    except ValueError:
+        return False
     return a.scheme in ("http", "https") and (a.scheme, a.netloc) == (b.scheme, b.netloc)
 
 
@@ -63,7 +67,10 @@ def link_candidates(links: list[dict], origin: str, secrets: list[str]) -> list[
         if any(secret and secret.lower() in url.lower() for secret in secrets):
             continue
         seen.add(url)
-        path = urlsplit(url).path
+        parts = urlsplit(url)
+        path = parts.path
+        if re.search(r"\.(?:pdf|zip|jpg|jpeg|png|svg|mp4|docx?|xlsx?)$", path, re.I) or any(k.lower() in {"action", "session", "token", "add-to-cart", "add_to_cart"} for k, _ in parse_qsl(parts.query)):
+            continue
         if link.get("product") or PRODUCT_HINT.search(path):
             groups["product"].append(url)
         elif link.get("navigation") or LIST_HINT.search(path):
@@ -78,14 +85,14 @@ ACTION_LABELS = {
     "view_cart": ("Koszyk", "Przejdź do koszyka", "Zobacz koszyk", "View cart", "Go to cart", "View basket"),
     "begin_checkout": ("Przejdź do kasy", "Do kasy", "Przejdź do dostawy", "Przejdź do danych zamówienia", "Checkout", "Proceed to checkout"),
 }
-UNSAFE_ACTION_URL = re.compile(r"(?:buy.now|place.order|confirm.order|complete.order|pay.now|purchase.now|kup.teraz|zamawiam|zloz.zamowienie|zaplac)", re.I)
+UNSAFE_ACTION_URL = re.compile(r"(?:buy.now|place.order|confirm.order|complete.order|pay.now|purchase.now|submit.order|kup.teraz|zamawiam|zloz.zamowienie|zaplac|(?:^|/)(?:purchase|pay|payment|finalize|confirm)(?:/|$))", re.I)
 UNSAFE_ACTION = re.compile(r"kup teraz|kupuj[eę]|zamawiam|zł[oó]ż zam[oó]wienie|zapłać|potwierdz|buy now|place order|pay now|one.click|zaloguj|log in|sign in|rejestr|register", re.I)
 
 
 def _safe_target(locator, origin: str) -> bool:
     if not locator.is_visible() or not locator.is_enabled():
         return False
-    attrs = locator.evaluate("""el => ({text: el.innerText || '', label: el.getAttribute('aria-label') || '', title: el.title || '', href: el.href || '', target: el.target || '', action: el.getAttribute('formaction') || el.form?.action || '', invalid: !!el.form?.querySelector(':invalid')})""")
+    attrs = locator.evaluate("""el => ({text: el.innerText || '', label: el.getAttribute('aria-label') || '', title: el.title || '', href: el.href || '', target: el.target || '', action: (el.hasAttribute('formaction') ? el.formAction : el.form?.action) || '', invalid: !!el.form?.querySelector(':invalid')})""")
     if UNSAFE_ACTION.search(" ".join((attrs["text"], attrs["label"], attrs["title"]))) or attrs["invalid"]:
         return False
     if attrs["target"] not in ("", "_self"):
@@ -103,11 +110,17 @@ def find_action(page, step: str, origin: str):
 
 def find_product_link(page, product: str, origin: str):
     """Dopuszczony produkt to dokładny URL zweryfikowany w A i etykieta jego linku."""
-    for link in page.locator("a[href]").all():
+    links = page.locator("a[href]")
+    indices = links.evaluate_all("""(nodes, target) => nodes.flatMap((link, index) => {
+      const url = new URL(link.href, location.href); url.hash = '';
+      return url.href === target ? [index] : [];
+    })""", urldefrag(product).url)
+    for index in indices:
+        link = links.nth(index)
         if not link.is_visible():
             continue
-        attrs = link.evaluate("el => ({href: el.href, label: (el.getAttribute('aria-label') || el.innerText || el.querySelector('img')?.alt || '').trim()})")
-        if urldefrag(attrs["href"]).url == urldefrag(product).url and attrs["label"] and not UNSAFE_ACTION.search(attrs["label"]) and _safe_target(link, origin):
+        label = link.evaluate("el => (el.getAttribute('aria-label') || el.innerText || el.querySelector('img')?.alt || '').trim()")
+        if label and not UNSAFE_ACTION.search(label) and _safe_target(link, origin):
             return link
     return None
 

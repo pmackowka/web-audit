@@ -38,9 +38,10 @@ def local_site(pages):
 class ShopSelection(unittest.TestCase):
     def test_selects_product_and_list_from_real_links(self):
         pages = {
-            "index.html": '<nav><a href="/category.html">Kategoria</a></nav><a href="/product.html">Produkt 10 PLN</a><a href="/checkout.html">Zamówienie</a>',
+            "index.html": '<nav><a href="/category.html">Kategoria</a></nav><a href="/wrong.html">Inny produkt 20 PLN</a><a href="/product.html">Produkt 10 PLN</a><a href="/checkout.html">Zamówienie</a>',
             "category.html": '<script type="application/ld+json">{"@type":"ItemList","itemListElement":[{"item":{"@type":"Product"}}]}</script><a href="/product.html">Produkt</a>',
             "product.html": '<script type="application/ld+json">{"@type":"Product","name":"Produkt"}</script>',
+            "wrong.html": '<script type="application/ld+json">{"@type":"Product","name":"Inny produkt"}</script>',
         }
         with local_site(pages) as origin, tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             browser = pw.chromium.launch()
@@ -49,7 +50,7 @@ class ShopSelection(unittest.TestCase):
                 self.assertEqual(found["selection"], {"list": origin + "/category.html", "product": origin + "/product.html"})
                 self.assertEqual([p["page_type"] for p in found["datalayer"]], ["home", "list", "product"])
                 self.assertTrue(all("request_start" in p and "request_end" in p for p in found["datalayer"]))
-                self.assertFalse(any("checkout.html" in r["url"] for r in found["requests"]))
+                self.assertFalse(any("checkout.html" in r["url"] or "wrong.html" in r["url"] for r in found["requests"]))
                 explicit = run_pass(browser, origin + "/index.html", "A", Path(tmp), [], [origin + "/product.html"])
                 self.assertEqual(explicit["selection"], {"list": None, "product": origin + "/product.html"})
             browser.close()
@@ -59,10 +60,12 @@ class ShopSelection(unittest.TestCase):
         pages = {
             "index.html": banner + '<nav><a href="/category.html">Kategoria</a></nav><a href="/product.html">Produkt 10 PLN</a>',
             "category.html": '<script type="application/ld+json">{"@type":"ItemList","itemListElement":[{"item":{"@type":"Product"}}]}</script><a href="/product.html" onclick="window.dataLayer.push({event:\'select_item\'})">Produkt</a><script>window.dataLayer=[{event:"view_item_list"}]</script>',
-            "product.html": '<script type="application/ld+json">{"@type":"Product","name":"Produkt"}</script><script>window.dataLayer=[{event:"view_item"}];fetch("/g/collect?en=view_item&tid=G-LOCAL&dl="+encodeURIComponent(location.href))</script><a href="/cart.html" onclick="window.dataLayer.push({event:\'add_to_cart\'})">Dodaj do koszyka</a><a href="/danger.html">Kup teraz</a>',
+            "product.html": '<script type="application/ld+json">{"@type":"Product","name":"Produkt"}</script><script>window.dataLayer=[{event:"view_item"}];fetch("/g/collect?en=view_item&tid=G-LOCAL&dl="+encodeURIComponent(location.href))</script><a href="/cart.html" onclick="window.dataLayer.push({event:\'add_to_cart\'})">Dodaj do koszyka</a><button onclick="location.href=\'/danger.html\'">Kup teraz</button>',
             "cart.html": '<h1>Koszyk</h1><p>Produkt</p><a href="/checkout.html">Przejdź do kasy</a><script>window.dataLayer=[{event:"view_cart"}]</script>',
-            "checkout.html": '<h1>Adres dostawy</h1><form action="/danger.html"><input name="email"><button>Zamawiam i płacę</button></form><a href="/danger.html">Kup teraz</a><script>window.dataLayer=[{event:"begin_checkout"}]</script>',
-            "about.html": banner + '<h1>O nas</h1><a href="/danger.html">Kup teraz</a>',
+            "checkout.html": '<h1>Adres dostawy</h1><form action="/danger.html"><input name="email"><button>Zamawiam i płacę</button></form><button onclick="location.href=\'/danger.html\'">Kup teraz</button><script>window.dataLayer=[{event:"begin_checkout"}]</script>',
+            "variant-list.html": '<script type="application/ld+json">{"@type":"ItemList","itemListElement":[{"item":{"@type":"Product"}}]}</script><a href="/variant.html">Wariant</a>',
+            "variant.html": '<script type="application/ld+json">{"@type":"Product","name":"Wariant"}</script><button disabled>Dodaj do koszyka</button><button onclick="location.href=\'/danger.html\'">Kup teraz</button>',
+            "about.html": banner + '<h1>O nas</h1><button onclick="location.href=\'/danger.html\'">Kup teraz</button>',
             "danger.html": '<h1>Nie powinno zostać otwarte</h1>',
         }
         with local_site(pages) as origin, tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
@@ -80,6 +83,13 @@ class ShopSelection(unittest.TestCase):
                 matrix = build_data_layer({"A": {"selection": selection}, "C": res})["matrix"]
                 self.assertTrue(any(row[:3] == ["produkt", "view_item", "wysłane do GA4"] for row in matrix))
                 self.assertTrue(any(row[:3] == ["lista", "select_item", "dataLayer, brak przypisanego żądania"] for row in matrix))
+                variant = {"list": origin + "/variant-list.html", "product": origin + "/variant.html"}
+                blocked = run_pass(browser, origin + "/index.html", "C", Path(tmp), [], list(variant.values()), variant)
+                self.assertEqual(blocked["journey"]["status"], "zatrzymana")
+                self.assertFalse(any("danger.html" in req["url"] or "checkout.html" in req["url"] for req in blocked["requests"]))
+                blocked["ga4"] = ga4_hits(blocked["requests"])
+                matrix = build_data_layer({"A": {"selection": variant}, "C": blocked})["matrix"]
+                self.assertTrue(any(row[:3] == ["produkt", "add_to_cart", "niesprawdzone"] for row in matrix))
                 non_shop = run_pass(browser, origin + "/about.html", "C", Path(tmp), [], [])
                 self.assertEqual(non_shop["journey"]["status"], "nie dotyczy")
                 self.assertFalse(any("danger.html" in req["url"] for req in non_shop["requests"]))

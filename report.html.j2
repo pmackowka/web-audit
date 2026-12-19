@@ -165,7 +165,7 @@
   <details><summary>Ciasteczka i storage ({{ r.cookies.table.rows|length }} w A lub B)</summary>
   <p class="small">Ciasteczka obecne na końcu przebiegu A lub B. Narzędzie przypisane heurystycznie po nazwie. Pełne dane cookies i storage są w raw/.</p>
   {{ table(r.cookies.table) }}
-  {% if r.cookies.accepted_only.rows %}<h3>Ciasteczka tylko po akceptacji</h3>{{ table(r.cookies.accepted_only) }}{% endif %}
+  {% if r.cookies.accepted.rows %}<h3>Ciasteczka po akceptacji</h3>{{ table(r.cookies.accepted) }}{% endif %}
   </details>
 
   <h2>Polityka prywatności i administrator danych</h2>

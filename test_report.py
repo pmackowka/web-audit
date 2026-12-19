@@ -57,9 +57,10 @@ class ReportRenderer(unittest.TestCase):
             return {"name": name, "domain": "shop.example", "expires": -1}
         a = {**base, "requests": [req("static.example", "image", "logo.png"), req("pixel.example", "fetch", "event?cid=abc")],
              "cookies": [cookie("_ga")]}
-        c = {**base, "cookies": [cookie("_ga"), cookie("_fbp")]}
+        c = {**base, "requests": [{**req("json.example", "fetch", "event"), "phase": "po", "post_body": '{"user_id":"identyfikator"}'}],
+             "cookies": [cookie("_ga"), cookie("_fbp")]}
         report = build_report(url, "shop", "2026-01-01", {"A": a, "C": c}, [], [])
-        self.assertEqual([row[0] for row in report["recipients"]["rows"]], ["pixel.example"])
+        self.assertEqual({row[0] for row in report["recipients"]["rows"]}, {"pixel.example", "json.example"})
         self.assertEqual(report["recipients"]["omitted"], 1)
         self.assertEqual([row[0] for row in report["cookies"]["table"]["rows"]], ["_ga"])
-        self.assertEqual(report["cookies"]["accepted_only"]["rows"], [["Meta", 1]])
+        self.assertEqual(report["cookies"]["accepted"]["rows"], [["Google Analytics 4", 1, 0], ["Meta", 1, 1]])

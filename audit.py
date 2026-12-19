@@ -6,7 +6,7 @@ Uruchomienie:
 Trzy przebiegi tej samej strony, każdy w świeżym kontekście przeglądarki:
     A – bez interakcji z banerem zgód,
     B – po kliknięciu „odrzuć / tylko niezbędne”,
-    C – po kliknięciu „akceptuj wszystkie”.
+    C – po kliknięciu „akceptuj wszystkie”; w sklepie jedna ścieżka do pierwszego checkoutu.
 B i C są pomijane, gdy w przebiegu A nie znaleziono odpowiedniego przycisku.
 
 Wynik: reports/RRRR-MM-DD-<firma>/ z report.json, report.html, screenshots/ (plansze dowodowe) i raw/.
@@ -23,7 +23,7 @@ import time
 import zlib
 from collections import Counter, defaultdict
 from pathlib import Path
-from urllib.parse import parse_qsl, unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urldefrag, urlsplit
 
 from playwright.sync_api import TimeoutError as PWTimeout
 from playwright.sync_api import sync_playwright
@@ -442,9 +442,14 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
     record_page(page, res, 0, page_type if page_type != "unknown" else "home")
     if mode == "A" and not extra_urls and page_type in ("list", "product"):
         res["selection"][page_type] = page.url
-    candidates = extra_urls
-    if mode == "A" and not extra_urls:
-        candidates = link_candidates(safe_eval(page, LINKS_JS) or [], page.url, mask_texts)
+    candidates = list(extra_urls)
+    list_links = set()
+    automatic = mode == "A" and not extra_urls
+    if automatic:
+        links = safe_eval(page, LINKS_JS) or []
+        candidates = link_candidates(links, page.url, mask_texts)
+        if page_type == "list":
+            list_links = {urldefrag(link["url"]).url for link in links}
     if res["click"]:
         res["consent"]["after"] = safe_eval(page, CONSENT_STATE_JS)
     else:
@@ -460,13 +465,23 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
         shopping = False
     if shopping:
         candidates = [extra for extra in candidates if extra not in selection.values()]
-    # Tylko A rozpoznaje typy stron; B i C dostają wybrane adresy lub jawne EXTRA.
-    for extra in candidates:
-        if mode == "A" and not extra_urls and all(res["selection"].values()):
+    # Tylko A rozpoznaje typy stron. Preferuj parę, w której lista rzeczywiście linkuje produkt.
+    while candidates:
+        if automatic and selection["product"] in list_links:
             break
-        kind = visit_page(page, res, extra, res["final_url"] if mode == "A" and not extra_urls else None)
-        if mode == "A" and kind in ("list", "product") and not res["selection"][kind]:
-            res["selection"][kind] = page.url
+        if automatic and list_links:
+            candidates.sort(key=lambda candidate: candidate not in list_links)
+        extra = candidates.pop(0)
+        kind = visit_page(page, res, extra, res["final_url"] if automatic else None)
+        if mode != "A" or kind not in ("list", "product"):
+            continue
+        if automatic and kind == "list":
+            links = {urldefrag(link["url"]).url for link in (safe_eval(page, LINKS_JS) or [])}
+            if not selection["list"] or selection["product"] in links:
+                selection["list"] = page.url
+                list_links = links
+        elif not selection[kind] or (automatic and kind == "product" and page.url in list_links):
+            selection[kind] = page.url
     if mode == "C":
         if shopping:
             res["journey"] = shopping_path(page, res, unloaded)
@@ -587,6 +602,9 @@ def shopping_path(page, res, unloaded) -> dict:
         record_shop_action(page, res, unloaded, add, "add_to_cart")
         if not same_origin(page.url, origin) or page_stage(page) in ("login", "empty_cart", "checkout"):
             return stop("Dodawanie do koszyka wymaga dodatkowego kroku lub nie zostało potwierdzone")
+        added = bool(re.search(r"dodano do koszyka|dodany do koszyka|added to (?:your )?(?:cart|basket)", page.locator("body").inner_text(), re.I))
+        if added:
+            done("add_to_cart")
         cart = find_action(page, "view_cart", origin)
         if page_stage(page) != "cart" or (cart and not find_action(page, "begin_checkout", origin)):
             if not cart:
@@ -597,8 +615,9 @@ def shopping_path(page, res, unloaded) -> dict:
         checkout = find_action(page, "begin_checkout", origin)
         if not checkout:
             done("view_cart")
-            return stop("Brak aktywnego przejścia do pierwszego kroku checkoutu; dodanie produktu niepotwierdzone")
-        done("add_to_cart")
+            return stop("Brak aktywnego przejścia do pierwszego kroku checkoutu")
+        if not added:
+            done("add_to_cart")
         done("view_cart")
         record_shop_action(page, res, unloaded, checkout, "begin_checkout")
         if not same_origin(page.url, origin) or page_stage(page) != "checkout":
@@ -731,7 +750,7 @@ def select_evidence(passes: dict, out: Path) -> list[dict]:
             tool, _, cat = classify(r["url"])
             if want and r["phase"] == want and cat in TRACKING - {"tag-manager"} and (m, tool) not in covered:
                 covered.add((m, tool))
-                storage = {"Google Analytics 4": "analytics_storage", "Google Ads": "ad_storage"}.get(tool)
+                storage = {"Google Analytics 4": "analytics_storage", "Google Ads": "ad_storage", "Google DoubleClick / Floodlight": "ad_storage"}.get(tool)
                 denied = storage and _storage_denied(storage, dict(parse_qsl(urlsplit(r["url"]).query)).get("gcs"))
                 kind = "ping" if denied else "consent"
                 items.append({"mode": m, "tool": tool, "kind": kind, "req": r, "har": har_of[id(r)], "what": []})
@@ -1186,8 +1205,11 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
             _, _, category = classify(r["url"])
             if (m, r["phase"]) in (("A", "przed"), ("B", "po")) and (category in TRACKING or r.get("type") in {"xhr", "fetch", "ping", "beacon"}):
                 e["active"] = True
-            fields = dict(parse_qsl(urlsplit(r["url"]).query)) | dict(parse_qsl(r["post_body"] or ""))
-            if any(fields.get(k) for k in ("cid", "sid", "uid", "client_id", "user_id", "gclid", "fbp", "fbc")):
+            body = r["post_body"] or ""
+            fields = dict(parse_qsl(urlsplit(r["url"]).query)) | dict(parse_qsl(body)) | dict(parse_qsl(urlsplit(r["referer"] or "").query))
+            id_keys = ("cid", "sid", "uid", "client_id", "user_id", "device_id", "session_id", "visitor_id", "clientid", "userid", "gclid", "fbp", "fbc")
+            json_id = re.search(r'"(?:' + "|".join(id_keys) + r')"\s*:\s*(?:"[^"\s]+"|\d+)', body, re.I)
+            if any(value for key, value in fields.items() if key.lower() in id_keys) or json_id:
                 e["identifiers"] = True
                 e["data"].add("identyfikatory")
             if r["referer"] and site_host in r["referer"]:
@@ -1207,7 +1229,7 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
         if not tool:
             tool, company, _ = classify(next(r["url"] for p in passes.values() for r in p["requests"] if r["host"] == host))
         rec_rows.append([host, f"{company or '?'} / {tool or '?'}", *[e["cnt"].get(m, 0) if m in passes else "—" for m in "ABC"],
-                         ", ".join(sorted(e["data"])) or "zasoby statyczne"])
+                         ", ".join(sorted(e["data"])) or "ruch przed decyzją / po odmowie"])
     v["recipients"] = table(["Host", "Firma / narzędzie", "A", "B", "C", "Jakie dane"], rec_rows)
     v["recipients"]["omitted"] = omitted
 
@@ -1219,10 +1241,11 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
             ck.setdefault(key, {"c": c, "modes": set()})["modes"].add(m)
     ck_rows = [[n, d, expiry(e["c"], now), cookie_tool(n), *[("✔" if m in e["modes"] else "—") if m in passes else "n/d" for m in "AB"]]
                for (n, d), e in sorted(ck.items()) if e["modes"] & {"A", "B"}]
+    accepted = Counter(cookie_tool(n) for (n, _), e in ck.items() if "C" in e["modes"])
     accepted_only = Counter(cookie_tool(n) for (n, _), e in ck.items() if e["modes"] == {"C"})
     v["cookies"] = {
         "table": table(["Nazwa", "Domena", "Ważność", "Narzędzie", "A", "B"], ck_rows),
-        "accepted_only": table(["Narzędzie", "Ciasteczka tylko w C"], [[name, count] for name, count in accepted_only.most_common()]),
+        "accepted": table(["Narzędzie", "Ciasteczka w C", "Tylko w C"], [[name, count, accepted_only[name]] for name, count in accepted.most_common()]),
     }
 
     # Prywatność

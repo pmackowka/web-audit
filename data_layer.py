@@ -148,7 +148,7 @@ def event_matrix(observations: list[dict], mode: str, journey: dict) -> list[lis
             row_kind = "checkout" if event == "purchase" else step_types.get(event, kind) if step == event else kind
             dl = sum(name == event for name, _ in obs["dl"])
             ga = sum(name == event for name, _, _ in obs["ga"])
-            if event in untested_actions and event not in completed:
+            if event == "purchase" or (event in untested_actions and event not in completed):
                 status = "niesprawdzone"
             elif ga:
                 status = "wysłane do GA4"
