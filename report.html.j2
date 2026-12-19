@@ -124,7 +124,7 @@
   <h2>Przebiegi</h2>
   <p class="small">Audyt pasywny. Trzy wczytania strony w świeżym kontekście Chromium (pl-PL, 1440×900): A bez interakcji, B po odrzuceniu, C po akceptacji. Tokeny i dane osobowe są maskowane.</p>
   {{ table(r.passes) }}
-  {% if r.skipped %}<p class="small">Pominięte przebiegi: {{ r.skipped | join(', ') }} — brak odpowiedniego przycisku w banerze (przebieg A).</p>{% endif %}
+  {% if r.skipped %}<p class="small">Pominięte przebiegi: {{ r.skipped | join(', ') }} — brak potwierdzonej decyzji w banerze zgód.</p>{% endif %}
 
   <h2>Zgody</h2>
   <p>CMP: {{ r.consent.cmp }} · IAB TCF (<code>__tcfapi</code>): {{ 'tak' if r.consent.tcf else 'nie' }}.</p>

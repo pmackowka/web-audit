@@ -35,14 +35,14 @@ Trzy wczytania strony w świeżym kontekście Chromium (pl-PL, 1440×900):
 | Przebieg | Interakcja |
 |---|---|
 | A | brak — stan przed zgodą |
-| B | klik „odrzuć / tylko niezbędne” (pominięty, gdy brak przycisku) |
+| B | klik „odrzuć / tylko niezbędne” lub otwarcie rozpoznanego panelu ustawień i zapis wyłączonych zgód |
 | C | klik „akceptuj wszystkie” (pominięty, gdy brak przycisku) |
 
 Każdy przebieg: networkidle + 8 s, przewinięcie do dołu, 4 s. Zbierane: HAR z treścią, log żądań z body POST, ciasteczka, localStorage/sessionStorage, `window.dataLayer`.
 
 `--extra-url` dokłada w każdym przebiegu kolejne strony (wejście pod adres, przewinięcie) — potrzebne do walidacji e-commerce, bo strona główna rzadko wysyła zdarzenia produktowe.
 
-Skrypt niczego nie wysyła i nie wypełnia; klika tylko przyciski banera zgód.
+Skrypt nie wysyła formularzy i klika tylko przyciski banera zgód. Gdy odmowa wymaga dwóch kliknięć, zapisuje ten fakt w raporcie i uznaje decyzję dopiero przy zapisie ustawień. Pomija odmowę, jeżeli panel ma włączone opcjonalne przełączniki.
 
 ## Dowody (`screenshots/`)
 

@@ -41,6 +41,8 @@ KNOWN_CMPS = [
     ("Cookiebot", "#CybotCookiebotDialogBodyButtonDecline", "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll"),
     ("CookieYes", ".cky-btn-reject", ".cky-btn-accept"),
     ("Didomi", "#didomi-notice-disagree-button", "#didomi-notice-agree-button"),
+    # Baner z panelem ustawień: odmowa wymaga otwarcia ustawień i zapisania wyłączonych zgód.
+    ("Panel ustawień zgód", ("[data-ta=cookie-btn-more]", "button:has-text('Zapisz ustawienia')"), None),
 ]
 
 # Rozpoznawanie przycisków po tekście, gdy CMP nie jest znane.
@@ -238,14 +240,26 @@ def decode_body(buf: bytes | None) -> str | None:
 def find_consent_buttons(page) -> dict:
     """Szuka przycisków „odrzuć” i „akceptuj” banera zgód, niczego nie klika."""
     result = {"cmp": None, "reject": None, "accept": None}
+    settings_reject = None
     for frame in page.frames:
         for name, reject_sel, accept_sel in KNOWN_CMPS:
             for kind, sel in (("reject", reject_sel), ("accept", accept_sel)):
-                loc = frame.locator(sel).first
+                if not sel:
+                    continue
+                first, then = sel if isinstance(sel, tuple) else (sel, None)
+                loc = frame.locator(f"{first} >> visible=true").first
                 try:
                     if not result[kind] and loc.is_visible():
-                        result[kind] = {"locator": loc, "text": loc.inner_text().strip()[:60], "how": f"{name}: {sel}"}
-                        result["cmp"] = name
+                        text = loc.inner_text().strip()[:60]
+                        button = {"locator": loc, "text": text, "how": f"{name}: {first}"}
+                        if then:
+                            button["text"] = f"{text} → Zapisz ustawienia (odmowa, 2 kliknięcia)"
+                            button["then"] = frame.locator(f"{then} >> visible=true").first
+                            if settings_reject is None:
+                                settings_reject = button
+                        else:
+                            result[kind] = button
+                            result["cmp"] = name
                 except Exception:
                     continue
     # Fallback: przyciski po tekście, tylko w kontenerze wyglądającym na baner zgód.
@@ -273,7 +287,46 @@ def find_consent_buttons(page) -> dict:
                     break
                 except Exception:
                     continue
+    if not result["reject"] and settings_reject:
+        result["reject"] = settings_reject
+        result["cmp"] = result["cmp"] or "Panel ustawień zgód"
     return result
+
+
+# Przycisk zapisu musi należeć do panelu zgód. Włączone opcjonalne przełączniki wykluczają odmowę.
+SETTINGS_OFF_JS = """el => {
+  const consentText = /cookie|ciastecz|consent|zg[oó]d|prywatno|privacy/i;
+  let panel = el.closest('[role=dialog], dialog, [aria-modal=true]');
+  if (!panel) {
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      if (consentText.test(n.innerText)) { panel = n; break; }
+    }
+  }
+  if (!panel || !consentText.test(panel.innerText)) return false;
+  const toggles = panel.querySelectorAll('input[type=checkbox], [role=switch], [role=checkbox]');
+  return !Array.from(toggles).some(toggle =>
+    (toggle.checked || toggle.getAttribute('aria-checked') === 'true') &&
+    !toggle.matches(':disabled, [disabled], [aria-disabled=true]'));
+}"""
+
+
+def click_consent_button(page, button: dict, phase: list[str]) -> str | None:
+    """Kliknij znany przycisk banera, a w panelu ustawień zapisz tylko wyłączone zgody."""
+    target = button["locator"]
+    if button.get("then"):
+        try:
+            target.click(timeout=5000)
+            page.wait_for_timeout(2000)
+            target = button["then"]
+            target.wait_for(state="visible", timeout=5000)
+        except PWTimeout:
+            return None
+        if not target.evaluate(SETTINGS_OFF_JS):
+            return None
+    # Dopiero zapis ustawień stanowi decyzję. Ruch po otwarciu panelu nadal jest fazą „przed”.
+    phase[0] = "po"
+    target.click(timeout=5000)
+    return button["text"]
 
 
 def wait_idle(page, extra_s: float):
@@ -356,9 +409,9 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
 
     target = {"B": "reject", "C": "accept"}.get(mode)
     if target and buttons[target]:
-        phase[0] = "po"
-        buttons[target]["locator"].click(timeout=5000)
-        res["click"] = buttons[target]["text"]
+        res["click"] = click_consent_button(page, buttons[target], phase)
+        if not res["click"]:
+            res["errors"].append("Odmowa pominięta: panel nie potwierdził wyłączonych zgód")
         wait_idle(page, 4)  # po kliknięciu CMP bywa przeładowuje stronę — safe_eval to obsługuje
 
     safe_eval(page, SCROLL_JS)
@@ -1090,7 +1143,7 @@ def capture(url: str, out: Path, secrets: list[str], headed: bool, extra_urls: l
                 if res["click"]:
                     passes[mode] = res
                 else:  # przycisk nie pojawił się w tym przebiegu — nie udajemy „po odrzuceniu/akceptacji”
-                    print(f"  ! przebieg {mode} pominięty: przycisk nie pojawił się")
+                    print(f"  ! przebieg {mode} pominięty: nie potwierdzono decyzji")
                     shutil.rmtree(out / "raw" / mode, ignore_errors=True)
             else:
                 print(f"Przebieg {mode}: pominięty (brak przycisku „{kind}”)")

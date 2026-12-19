@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from audit import (CONSENT_STATE_JS, EMAIL_RE, check_privacy, find_consent_buttons, find_secrets, ga4_hits, har_entries, leak_hits,
+from audit import (CONSENT_STATE_JS, EMAIL_RE, check_privacy, click_consent_button, find_consent_buttons, find_secrets, ga4_hits, har_entries, leak_hits,
                    load_passes, make_masker, validate_ecommerce, classify_consent, privacy_score)
 from evidence import _snippets
 
@@ -204,6 +204,30 @@ class BrowserSafety(unittest.TestCase):
             self.assertEqual([c["href"] for c in checked], ["http://127.0.0.1:9/polityka-prywatnosci"])
             browser.close()
 
+
+    def test_reject_in_two_clicks_only_with_optional_switches_off(self):
+        from playwright.sync_api import sync_playwright
+        html = """<div style="position:fixed;bottom:0">Używamy plików cookie.
+          <button data-ta="cookie-btn-more" onclick="document.querySelector('section').hidden = false">Ustawienia</button>
+          </div><section role="dialog" hidden><p>Ustawienia ciasteczek i zgód</p>
+          <input type="checkbox" checked disabled aria-label="Niezbędne">
+          <input type="checkbox" id="optional" aria-label="Analityka">
+          <button onclick="document.body.dataset.saved = 'true'">Zapisz ustawienia</button></section>"""
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.set_content(html)
+            button = find_consent_buttons(page)["reject"]
+            phase = ["przed"]
+            self.assertIn("2 kliknięcia", click_consent_button(page, button, phase))
+            self.assertEqual(phase, ["po"])
+            self.assertEqual(page.locator("body").get_attribute("data-saved"), "true")
+            page.set_content(html.replace('id="optional"', 'id="optional" checked'))
+            phase = ["przed"]
+            self.assertIsNone(click_consent_button(page, find_consent_buttons(page)["reject"], phase))
+            self.assertEqual(phase, ["przed"])
+            self.assertIsNone(page.locator("body").get_attribute("data-saved"))
+            browser.close()
 
     def test_read_consent_state_from_google_tag(self):
         from playwright.sync_api import sync_playwright
