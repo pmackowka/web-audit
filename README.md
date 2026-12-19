@@ -8,6 +8,8 @@ Jedna komenda: audyt strony, raport `reports/<data>-<domena>/report.html` i otwa
 
 Audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent Mode v2, zgody, ciasteczka, odbiorcy danych, wycieki tokenów i danych osobowych.
 
+Diagramy (⚙️ kod, 🤖 agent AI): [`uml-diagram.md`](uml-diagram.md) (sekwencja UML).
+
 ## Uruchomienie audytu
 
 ```bash
