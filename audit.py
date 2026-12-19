@@ -133,6 +133,23 @@ GLOBALS_JS = """() => ({
   clarity: typeof window.clarity === 'function'
 })"""
 
+# Struktura wewnętrzna Google: odczyt wyłącznie jawnych wartości default/update dla czterech zgód.
+CONSENT_STATE_JS = """() => {
+  const entries = window.google_tag_data?.ics?.entries;
+  if (!entries || typeof entries !== 'object') return null;
+  const result = {};
+  for (const key of ['ad_storage', 'analytics_storage', 'ad_user_data', 'ad_personalization']) {
+    const entry = entries[key];
+    if (!entry || typeof entry !== 'object') continue;
+    const state = {};
+    for (const field of ['default', 'update']) {
+      if (typeof entry[field] === 'boolean') state[field] = entry[field];
+    }
+    if (Object.keys(state).length) result[key] = state;
+  }
+  return result;
+}"""
+
 STORAGE_JS = """() => {
   const dump = s => { try { return Object.assign({}, s); } catch (e) { return {error: String(e)}; } };
   return {localStorage: dump(window.localStorage), sessionStorage: dump(window.sessionStorage)};
@@ -309,7 +326,8 @@ def run_pass(browser, url: str, mode: str, out: Path, mask_texts: list[str], ext
     context.on("request", on_request)
     page = context.new_page()
     res = {"mode": mode, "final_url": url, "click": None, "buttons": {"reject": None, "accept": None}, "cmp_ui": None,
-           "datalayer": [], "globals": {}, "storage": {}, "cookies": [], "requests": requests, "errors": []}
+           "datalayer": [], "globals": {}, "storage": {}, "cookies": [], "requests": requests, "errors": [],
+           "consent": {"before": None, "after": None}}
     try:
         _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase)
     finally:  # dane częściowe i HAR zapisują się także po błędzie
@@ -318,9 +336,9 @@ def run_pass(browser, url: str, mode: str, out: Path, mask_texts: list[str], ext
         except Exception:
             pass
         context.close()
-        for name in ("requests", "cookies", "storage", "datalayer"):
+        for name in ("requests", "cookies", "storage", "datalayer", "consent"):
             (raw / f"{name}.json").write_text(json.dumps(res[name], ensure_ascii=False, indent=2))
-        (raw / "pass.json").write_text(json.dumps({k: v for k, v in res.items() if k not in ("requests", "cookies", "storage", "datalayer")}, ensure_ascii=False, indent=2))
+        (raw / "pass.json").write_text(json.dumps({k: v for k, v in res.items() if k not in ("requests", "cookies", "storage", "datalayer", "consent")}, ensure_ascii=False, indent=2))
     return res
 
 
@@ -330,6 +348,7 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
     res["final_url"] = page.url
     if mode == "A":  # jeden zrzut strony — tło planszy kontekstowej 00-strona.png
         shot(page, raw / "page.png", mask_texts)
+    res["consent"]["before"] = safe_eval(page, CONSENT_STATE_JS)
     buttons = find_consent_buttons(page)
     res["cmp_ui"] = buttons["cmp"]
     res["buttons"] = {k: (buttons[k]["text"] + f" ({buttons[k]['how']})") if buttons[k] else None
@@ -346,6 +365,12 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
     page.wait_for_timeout(4000)
 
     res["datalayer"] = [{"url": page.url, "datalayer": safe_eval(page, DATALAYER_JS)}]  # dataLayer znika po nawigacji
+    if res["click"]:
+        res["consent"]["after"] = safe_eval(page, CONSENT_STATE_JS)
+    else:
+        state = safe_eval(page, CONSENT_STATE_JS)
+        if state is not None:
+            res["consent"]["before"] = state
     res["globals"] = safe_eval(page, GLOBALS_JS) or {}
     if mode == "A":
         res["privacy"] = check_privacy(page, context, mask_texts)
@@ -613,64 +638,161 @@ def _effective_default(defaults: list[dict], country: str = "PL") -> dict:
     return eff
 
 
-def _analytics_denied(gcs: str | None) -> bool | None:
-    """gcs=G1xy: y = analytics_storage (1 granted, 0 denied); None, gdy parametru brak lub ma inny format."""
-    return gcs[3] == "0" if gcs and re.fullmatch(r"G1[01]{2}", gcs) else None
+def _tag_consent(p: dict, phase: str, kind: str) -> dict:
+    """Zwraca wyłącznie jawne stany z wewnętrznej struktury Google."""
+    entries = (p.get("consent") or {}).get(phase) or {}
+    return {key: "granted" if entries[key][kind] else "denied" for key in CONSENT_V2_KEYS
+            if isinstance(entries.get(key), dict) and isinstance(entries[key].get(kind), bool)}
 
 
-def classify_consent(passes: dict) -> tuple[str, list[list]]:
-    """Ustala tryb Consent Mode z przebiegów A/B/C i zwraca (tryb, [[kontrola, wynik, waga], …])."""
+def _google_measurements(p: dict) -> list[tuple[str, str, str | None]]:
+    """Faza, rodzaj storage i gcs dla żądań GA4 oraz ruchu pomiarowego Google Ads/Floodlight."""
+    hits = [(h["phase"], "analytics_storage", h["params"].get("gcs")) for h in p["ga4"]]
+    for r in p.get("requests", []):
+        _, company, category = classify(r["url"])
+        if company != "Google" or category not in ("analytics", "ads") or "/g/collect" in r["url"]:
+            continue
+        if r.get("type") == "script":
+            continue
+        params = dict(parse_qsl(urlsplit(r["url"]).query))
+        hits.append((r["phase"], "ad_storage" if category == "ads" else "analytics_storage", params.get("gcs")))
+    return hits
+
+
+def _storage_denied(storage: str, gcs: str | None) -> bool | None:
+    return gcs[2 if storage == "ad_storage" else 3] == "0" if gcs and re.fullmatch(r"G1[01]{2}", gcs) else None
+
+
+def classify_consent(passes: dict) -> tuple[dict, list[list]]:
+    """Klasyfikacja trybu, wersji i osobne kontrole stanu zgód."""
     rows = []
     def add(check, result, weight):
         rows.append([check, result, weight])
 
-    hits = {(m, ph): [h["params"] for h in p["ga4"] if h["phase"] == ph] for m, p in passes.items() for ph in ("przed", "po")}
-    defaults = [d for p in passes.values() for d in _consent_cmds(p, "default")]
-    any_gcs = any(h.get("gcs") for hs in hits.values() for h in hs)
-    if not any(hits.values()):
-        return "nie dotyczy — brak żądań GA4", rows
-    a_before = hits[("A", "przed")]
-    if not defaults and not any_gcs:
-        if a_before:
-            add("Consent Mode", "brak komend `consent` i parametru `gcs` — GA4 wysyła pełne dane przed zgodą", "wysoka")
-        return "brak Consent Mode", rows
+    hits = {(m, ph): [(storage, gcs) for phase, storage, gcs in _google_measurements(p) if phase == ph]
+            for m, p in passes.items() for ph in ("przed", "po")}
+    before = [hit for (m, ph), group in hits.items() if ph == "przed" for hit in group]
+    b_after = hits.get(("B", "po"), [])
+    c_after = hits.get(("C", "po"), [])
+    all_hits = [hit for group in hits.values() for hit in group]
+    any_gcs = any(_storage_denied(*hit) is not None for hit in all_hits)
 
-    if not a_before:
-        mode = "podstawowy" if hits.get(("C", "po")) else "nieustalony — brak żądań GA4 przed zgodą i brak przebiegu C"
+    # Komendy ze wszystkich zrzutów i jawne default/update z tagu są niezależnymi źródłami.
+    cmds = {kind: [d for p in passes.values() for d in _consent_cmds(p, kind)] for kind in ("default", "update")}
+    command_keys = {k for ds in cmds.values() for d in ds for k in CONSENT_V2_KEYS if d.get(k) in ("granted", "denied")}
+    tag_keys = {k for p in passes.values() for phase in ("before", "after") for kind in ("default", "update")
+                for k in _tag_consent(p, phase, kind)}
+    keys = command_keys | tag_keys
+    signal = any_gcs or bool(command_keys or tag_keys)
+    if keys == set(CONSENT_V2_KEYS):
+        version = "v2"
+    elif keys == set(CONSENT_V2_KEYS[:2]):
+        version = "v1"
     else:
-        denied = [_analytics_denied(h.get("gcs")) for h in a_before]
-        mode = "zaawansowany" if all(d is True for d in denied) else "zaawansowany z błędem stanu domyślnego"
-        if any(d is False for d in denied):
-            add("Stan przed zgodą (A)", "GA4 wysyła `analytics_storage` granted przed decyzją użytkownika", "wysoka")
-        if any(d is None for d in denied):
-            add("Stan przed zgodą (A)", "część żądań GA4 bez `gcs` — tag odpalił przed `consent default`", "wysoka")
+        version = "nieustalona"
+    version_evidence = [
+        "Komendy consent w dataLayer: " + (", ".join(k for k in CONSENT_V2_KEYS if k in command_keys) or "brak jawnych wartości"),
+        "Stan google_tag_data.ics.entries: " + (", ".join(k for k in CONSENT_V2_KEYS if k in tag_keys) or "brak jawnych wartości"),
+    ]
+    if version == "nieustalona":
+        version_evidence.append("Niepełny zestaw jawnych parametrów. Samo gcs ani gcd nie rozstrzyga wersji.")
 
+    mode_evidence = []
+    for m in "ABC":
+        if m not in passes:
+            mode_evidence.append(f"{m}: przebieg pominięty")
+            continue
+        for ph in ("przed", "po") if m != "A" else ("przed",):
+            group = hits[(m, ph)]
+            gcs_values = sorted({gcs if _storage_denied(storage, gcs) is not None else "brak/nieznany" for storage, gcs in group})
+            mode_evidence.append(f"{m} {ph}: {len(group)} żądań/pingów Google" +
+                                 (f" (gcs: {', '.join(gcs_values)})" if group else ""))
+    if command_keys:
+        mode_evidence.append("W dataLayer wykryto komendy consent z jawnym stanem zgód.")
+    if tag_keys:
+        mode_evidence.append("W google_tag_data.ics.entries wykryto jawny stan zgód.")
+
+    # W trybie basic sam kontener GTM może się ładować, ale tag Google i żądania pomiarowe są wstrzymane.
+    early_tag = any("/gtag/js" in urlsplit(r["url"]).path
+                    for m, p in passes.items() for r in p.get("requests", []) if m != "C" or r["phase"] == "przed")
+    if any(_storage_denied(*hit) is True for hit in before):
+        mode = "advanced"
+        mode_evidence.append("Przed decyzją wykryto ping z odmową odpowiedniego typu storage.")
+    elif not before and "B" in passes and not b_after and c_after and signal and not early_tag:
+        mode = "basic"
+        mode_evidence.append("Pomiar wystąpił dopiero po akceptacji w C, przy obecnych sygnałach Consent Mode.")
+    elif all_hits and not signal and not any(gcs for _, gcs in all_hits):
+        mode = "brak Consent Mode"
+        mode_evidence.append("Ruch pomiarowy bez znanego gcs, jawnych komend ani stanu zgód tagu.")
+    else:
+        mode = "nieustalony"
+        mode_evidence.append("Przebiegi nie potwierdzają pełnego wzorca basic ani pingu denied przed decyzją.")
+        if early_tag:
+            mode_evidence.append("Tag Google (gtag.js) był ładowany przed akceptacją.")
+
+    classification = {"mode": mode, "mode_evidence": mode_evidence, "version": version, "version_evidence": version_evidence}
+    if not all_hits and not signal:
+        return classification, rows
+
+    if mode == "brak Consent Mode":
+        if before:
+            add("Consent Mode", "brak sygnałów zgód — Google wysyła dane przed decyzją", "wysoka")
+        return classification, rows
+
+    if any(_storage_denied(*hit) is False for hit in before):
+        add("Stan przed zgodą", "Google wysyła storage granted przed decyzją użytkownika", "wysoka")
+    if any(_storage_denied(*hit) is None for hit in before):
+        add("Stan przed zgodą", "część żądań Google bez rozpoznanego gcs", "wysoka")
+
+    defaults = _effective_default(cmds["default"])
+    # Wybieramy pierwszy jawny default z tagu, w kolejności przebiegów i zrzutów.
+    tag_defaults = {}
+    for p in passes.values():
+        for phase in ("before", "after"):
+            for key, value in _tag_consent(p, phase, "default").items():
+                tag_defaults.setdefault(key, value)
+    defaults.update(tag_defaults)
     if not defaults:
-        add("`consent default`", "nie wykryto w dataLayer", "średnia")
-    for d in [_effective_default(defaults)] if defaults else []:
-        missing = [k for k in CONSENT_V2_KEYS if k not in d]
+        if any(gcs == "G100" for _, gcs in before):
+            add("Stan domyślny", "gcs=G100 potwierdza odmowę storage przed decyzją; brak jawnej komendy default", "info")
+        else:
+            add("`consent default`", "nie potwierdzono w dataLayer ani w stanie tagu", "średnia")
+    else:
+        missing = [k for k in CONSENT_V2_KEYS if k not in defaults]
         if missing:
-            add("`consent default` — parametry v2", "brak: " + ", ".join(f"`{k}`" for k in missing), "wysoka")
-        granted = [k for k in CONSENT_V2_KEYS if d.get(k) == "granted"]
+            add("`consent default` — parametry v2", "nie potwierdzono: " + ", ".join(missing), "wysoka")
+        granted = [k for k in CONSENT_V2_KEYS if defaults.get(k) == "granted"]
         if granted:
-            add("`consent default` — wartości", "domyślnie granted: " + ", ".join(f"`{k}`" for k in granted), "wysoka")
-        add("`wait_for_update`", f"{d['wait_for_update']} ms" if "wait_for_update" in d else "brak", "info")
+            add("`consent default` — wartości", "domyślnie granted: " + ", ".join(granted), "wysoka")
+        if cmds["default"]:
+            add("`wait_for_update`", f"{defaults['wait_for_update']} ms" if "wait_for_update" in defaults else "brak", "info")
+        elif tag_defaults:
+            add("`consent default`", "stan domyślny potwierdzony w google_tag_data.ics.entries", "info")
 
-    if "B" in passes:
-        b_after = hits[("B", "po")]
-        if mode == "podstawowy" and b_after:
-            add("Po odrzuceniu (B)", "tryb podstawowy, a GA4 wysyła żądania mimo odmowy", "wysoka")
-        if any(_analytics_denied(h.get("gcs")) is False for h in b_after):
-            add("Po odrzuceniu (B)", "GA4 wysyła `analytics_storage` granted mimo odmowy", "wysoka")
+    if b_after and not before:
+        add("Po odrzuceniu (B)", "Google wysyła żądania mimo odmowy przy braku ruchu przed decyzją", "wysoka")
+    if any(_storage_denied(*hit) is False for hit in b_after):
+        add("Po odrzuceniu (B)", "Google wysyła storage granted mimo odmowy", "wysoka")
     if "C" in passes:
-        updates = _consent_cmds(passes["C"], "update")
+        updates = {}
+        for d in _consent_cmds(passes["C"], "update"):
+            updates.update(d)
+        updates.update(_tag_consent(passes["C"], "after", "update"))
         if not updates:
-            add("Po akceptacji (C)", "brak `consent update` w dataLayer", "średnia")
-        elif missing := [k for k in CONSENT_V2_KEYS if updates[-1].get(k) != "granted"]:
-            add("Po akceptacji (C)", "`consent update` nie przyznaje: " + ", ".join(f"`{k}`" for k in missing), "średnia")
-        if any(_analytics_denied(h.get("gcs")) is True for h in hits[("C", "po")]):
-            add("Po akceptacji (C)", "GA4 nadal wysyła `analytics_storage` denied", "wysoka")
-    return mode, rows
+            if c_after and all(gcs == "G111" for _, gcs in c_after):
+                add("Po akceptacji (C)", "gcs=G111 potwierdza zgodę storage; brak jawnej komendy update", "info")
+            else:
+                add("Po akceptacji (C)", "nie potwierdzono consent update w dataLayer ani w stanie tagu", "średnia")
+        else:
+            if c_after and all(gcs == "G111" for _, gcs in c_after):
+                for key in CONSENT_V2_KEYS[:2]:
+                    updates.setdefault(key, "granted")
+            missing = [k for k in CONSENT_V2_KEYS if updates.get(k) != "granted"]
+            if missing:
+                add("Po akceptacji (C)", "nie potwierdzono granted dla: " + ", ".join(missing), "średnia")
+        if any(_storage_denied(*hit) is True for hit in c_after):
+            add("Po akceptacji (C)", "Google nadal wysyła storage denied", "wysoka")
+    return classification, rows
 
 
 def privacy_score(passes: dict) -> tuple[int, str]:
@@ -689,7 +811,7 @@ def privacy_score(passes: dict) -> tuple[int, str]:
             if r["phase"] != phase or cat not in TRACKING - {"tag-manager"}:
                 continue
             # gcs jest w query stringu żądania, wspólny dla wszystkich zdarzeń batcha
-            if skip_cookieless and "/g/collect" in r["url"] and _analytics_denied(dict(parse_qsl(urlsplit(r["url"]).query)).get("gcs")):
+            if skip_cookieless and "/g/collect" in r["url"] and _storage_denied("analytics_storage", dict(parse_qsl(urlsplit(r["url"]).query)).get("gcs")):
                 continue
             found.add(name)
         return found
@@ -751,13 +873,19 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
                           if r["phase"] == ph and classify(r["url"])[2] in TRACKING)
             if cnt:
                 track_rows.append([m, ph, "; ".join(f"{t} ×{n}" for t, n in cnt.most_common())])
-    cm_mode, cm_rows = classify_consent(passes)
+    cm, cm_rows = classify_consent(passes)
     v["consent"] = {
         "cmp": ", ".join(sorted(set(filter(None, cmp_found)))) or "nie wykryto",
         "tcf": tcf,
-        "mode": cm_mode,
+        **cm,
         "checks": table(["Kontrola", "Wynik", "Waga"], cm_rows),
         "commands": table(["Przebieg", "Komenda"], consent_cmds),
+        "tag_state": table(["Przebieg", "Moment", "Parametr", "Default", "Update"], [
+            [m, "przed" if phase == "before" else "po", key, defaults.get(key, "—"), updates.get(key, "—")]
+            for m, p in passes.items() for phase in ("before", "after")
+            for defaults, updates in [(_tag_consent(p, phase, "default"), _tag_consent(p, phase, "update"))]
+            for key in CONSENT_V2_KEYS if key in defaults or key in updates
+        ]),
         "parameters": table(["Przebieg", "Faza", "gcs", "gcd", "Zdarzenia GA4"], gcs_rows),
         "tracking": table(["Przebieg", "Faza", "Narzędzie × żądania"], track_rows),
     }
@@ -942,6 +1070,8 @@ def load_passes(out: Path) -> dict:
         p = json.loads((d / "pass.json").read_text())
         for name in ("requests", "cookies", "storage", "datalayer"):
             p[name] = json.loads((d / f"{name}.json").read_text())
+        consent_path = d / "consent.json"
+        p["consent"] = json.loads(consent_path.read_text()) if consent_path.exists() else {}
         p["requests"] = [r for r in p["requests"] if r["url"].startswith("http")]
         passes[d.name] = p
     return passes

@@ -24,6 +24,7 @@
   h1 { font-size: 24px; margin: 0 0 4px; }
   h2 { font-size: 18px; margin: 40px 0 12px; }
   .meta { color: var(--muted); margin: 0 0 12px; }
+  .consent-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
   .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
   .tile .label { color: var(--muted); font-size: 13px; }
   .tile .value { font-size: 32px; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -80,6 +81,20 @@
     <div class="hint">{{ r.score_detail }}. Wynik obliczony z ruchu sieciowego.</div>
   </div>
 
+  <h2>Consent Mode</h2>
+  <div class="consent-overview">
+    <div class="tile">
+      <div class="label">Tryb</div>
+      <div class="value">{{ r.consent.mode }}</div>
+      <ul class="small">{% for item in r.consent.mode_evidence %}<li>{{ item }}</li>{% endfor %}</ul>
+    </div>
+    <div class="tile">
+      <div class="label">Wersja</div>
+      <div class="value">{{ r.consent.version }}</div>
+      <ul class="small">{% for item in r.consent.version_evidence %}<li>{{ item }}</li>{% endfor %}</ul>
+    </div>
+  </div>
+
   {% if review is not none %}
     <h2>Podsumowanie audytora</h2>
     {% if review.summary %}<p class="summary">{{ mask(review.summary) }}</p>{% endif %}
@@ -113,10 +128,13 @@
 
   <h2>Zgody</h2>
   <p>CMP: {{ r.consent.cmp }} · IAB TCF (<code>__tcfapi</code>): {{ 'tak' if r.consent.tcf else 'nie' }}.</p>
-  <h3>Tryb Consent Mode (automatycznie): {{ r.consent.mode }}</h3>
+  <h3>Kontrole Consent Mode</h3>
   {{ table(r.consent.checks) }}
   <h3>Komendy <code>gtag('consent', …)</code> w dataLayer</h3>
   {{ table(r.consent.commands) }}
+  <h3>Stan zgód tagu Google (google_tag_data.ics.entries)</h3>
+  <p class="small">Wewnętrzna, nieudokumentowana struktura. Odczytane jawne stany uzupełniają komendy dataLayer i ruch sieciowy.</p>
+  {{ table(r.consent.tag_state) }}
   <h3>Parametry Consent Mode w żądaniach GA4</h3>
   <p class="small">Faza oznacza moment przed lub po kliknięciu w baner.</p>
   {{ table(r.consent.parameters) }}

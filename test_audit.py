@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from audit import (EMAIL_RE, check_privacy, find_consent_buttons, find_secrets, ga4_hits, har_entries, leak_hits,
+from audit import (CONSENT_STATE_JS, EMAIL_RE, check_privacy, find_consent_buttons, find_secrets, ga4_hits, har_entries, leak_hits,
                    load_passes, make_masker, validate_ecommerce, classify_consent, privacy_score)
 from evidence import _snippets
 
@@ -58,6 +58,15 @@ class AuditParsers(unittest.TestCase):
             (Path(d) / "raw").mkdir()
             (Path(d) / "raw" / ".DS_Store").write_text("")
             self.assertEqual(load_passes(Path(d)), {})
+            raw = Path(d) / "raw" / "A"
+            raw.mkdir()
+            (raw / "pass.json").write_text("{}")
+            for name in ("requests", "cookies", "storage", "datalayer"):
+                (raw / f"{name}.json").write_text("[]")
+            self.assertEqual(load_passes(Path(d))["A"]["consent"], {})
+            state = {"before": {"ad_storage": {"default": False}}, "after": None}
+            (raw / "consent.json").write_text(json.dumps(state))
+            self.assertEqual(load_passes(Path(d))["A"]["consent"], state)
 
     def test_validate_ecommerce_rules(self):
         dl = [
@@ -112,23 +121,48 @@ class AuditParsers(unittest.TestCase):
         def p(cmds=(), **hits):  # hits: przed=[gcs…], po=[gcs…]; None = żądanie bez gcs
             return {"datalayer": [{"datalayer": [list(c) for c in cmds]}],
                     "ga4": [{"phase": ph, "params": {} if g is None else {"gcs": g}} for ph, gs in hits.items() for g in gs]}
+        default = ["consent", "default", v2]
         grant = ["consent", "update", {k: "granted" for k in v2}]
-        # Zaawansowany i poprawny: pingi denied przed zgodą, granted po akceptacji.
-        mode, rows = classify_consent({"A": p([["consent", "default", v2]], przed=["G100"]),
-                                       "B": p([["consent", "default", v2]], przed=["G100"], po=["G100"]),
-                                       "C": p([["consent", "default", v2], grant], przed=["G100"], po=["G111"])})
-        self.assertEqual(mode, "zaawansowany")
+        # Advanced z komendami dataLayer oraz poprawnymi stanami w A/B/C.
+        info, rows = classify_consent({"A": p([default], przed=["G100"]),
+                                       "B": p([default], przed=["G100"], po=["G100"]),
+                                       "C": p([default, grant], przed=["G100"], po=["G111"])})
+        self.assertEqual((info["mode"], info["version"]), ("advanced", "v2"))
         self.assertEqual([r[2] for r in rows], ["info"])
-        # Podstawowy: zero GA4 przed zgodą; odpalenie po odrzuceniu = błąd.
-        mode, rows = classify_consent({"A": p(), "B": p(po=["G100"]), "C": p([grant], po=["G111"])})
-        self.assertEqual(mode, "podstawowy")
+        # Basic wymaga obserwacji B bez pomiaru i C z pomiarem po akceptacji.
+        info, rows = classify_consent({"A": p(), "B": p(), "C": p([default, grant], po=["G111"])})
+        self.assertEqual((info["mode"], info["version"]), ("basic", "v2"))
+        self.assertFalse(any(r[2] in {"wysoka", "średnia"} for r in rows))
+        info, rows = classify_consent({"A": p(), "B": p(po=["G100"]), "C": p([grant], po=["G111"])})
+        self.assertEqual(info["mode"], "nieustalony")
         self.assertTrue(any("mimo odmowy" in r[1] for r in rows))
-        # Default bez parametrów v2 i z granted; brak CM w ogóle.
-        mode, rows = classify_consent({"A": p([["consent", "default", {"ad_storage": "denied", "analytics_storage": "granted"}]], przed=["G101"])})
-        self.assertEqual(mode, "zaawansowany z błędem stanu domyślnego")
+        self.assertEqual(classify_consent({"A": p(), "C": p([grant], po=["G111"])})[0]["mode"], "nieustalony")
+        # Default v1 z granted i brak Consent Mode w ogóle.
+        info, rows = classify_consent({"A": p([["consent", "default", {"ad_storage": "denied", "analytics_storage": "granted"}]], przed=["G101"])})
+        self.assertEqual((info["mode"], info["version"]), ("nieustalony", "v1"))
         self.assertTrue(any("ad_user_data" in r[1] for r in rows) and any("granted" in r[1] for r in rows))
-        self.assertEqual(classify_consent({"A": p(przed=[None])})[0], "brak Consent Mode")
+        self.assertEqual(classify_consent({"A": p(przed=[None])})[0]["mode"], "brak Consent Mode")
+        self.assertEqual(classify_consent({"A": p()})[0]["mode"], "nieustalony")
+        self.assertEqual(classify_consent({"A": p(przed=["G100"])})[0]["version"], "nieustalona")
 
+    def test_consent_template_state_without_datalayer(self):
+        keys = ("ad_storage", "analytics_storage", "ad_user_data", "ad_personalization")
+        before = {k: {"default": False} for k in keys}
+        after = {k: {"default": False, "update": True} for k in keys}
+        a = {"datalayer": [], "ga4": [{"phase": "przed", "params": {"gcs": "G100"}}],
+             "consent": {"before": before}}
+        c = {"datalayer": [], "ga4": [{"phase": "po", "params": {"gcs": "G111"}}],
+             "consent": {"before": before, "after": after}}
+        info, rows = classify_consent({"A": a, "C": c})
+        self.assertEqual((info["mode"], info["version"]), ("advanced", "v2"))
+        self.assertTrue(any("ics.entries" in item for item in info["version_evidence"]))
+        self.assertFalse(any(r[2] in {"wysoka", "średnia"} for r in rows))
+        # Również starsze raw bez pliku consent.json: gcs potwierdza tylko storage, bez wersji.
+        a.pop("consent")
+        c.pop("consent")
+        info, rows = classify_consent({"A": a, "C": c})
+        self.assertEqual((info["mode"], info["version"]), ("advanced", "nieustalona"))
+        self.assertFalse(any(r[2] in {"wysoka", "średnia"} for r in rows))
 
     def test_review_fixes_region_plus_token_globals(self):
         # Region PL ma pierwszeństwo przed komendą bez regionu (osobno dla każdego parametru).
@@ -136,7 +170,7 @@ class AuditParsers(unittest.TestCase):
         cmds = [["consent", "default", {k: "granted" for k in v2}], ["consent", "default", {**v2, "region": ["PL", "DE"]}]]
         a = {"datalayer": [{"datalayer": cmds}], "ga4": [{"phase": "przed", "params": {"gcs": "G100"}}]}
         mode, rows = classify_consent({"A": a})
-        self.assertEqual(mode, "zaawansowany")
+        self.assertEqual(mode["mode"], "advanced")
         self.assertFalse(any("granted" in r[1] for r in rows))
         # Token z „+” po parse_qsl (spacja) nadal maskowany.
         self.assertNotIn("cd/ef", make_masker(["ab12+cd/ef=="])("u=https://x.pl/?k=ab12 cd/ef=="))
@@ -170,6 +204,16 @@ class BrowserSafety(unittest.TestCase):
             self.assertEqual([c["href"] for c in checked], ["http://127.0.0.1:9/polityka-prywatnosci"])
             browser.close()
 
+
+    def test_read_consent_state_from_google_tag(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            self.assertIsNone(page.evaluate(CONSENT_STATE_JS))
+            page.set_content("<script>window.google_tag_data = {ics: {entries: {ad_storage: {default: false, update: true}, ad_user_data: {default: 'denied'}, other: {default: true}}}};</script>")
+            self.assertEqual(page.evaluate(CONSENT_STATE_JS), {"ad_storage": {"default": False, "update": True}})
+            browser.close()
 
     def test_privacy_score_penalties(self):
         def req(url, phase):
