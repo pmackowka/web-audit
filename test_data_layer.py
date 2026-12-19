@@ -27,6 +27,12 @@ class DataLayerReport(unittest.TestCase):
         self.assertEqual(rows["checkout", "purchase"][0], "niesprawdzone")
         self.assertEqual(model["custom"], [["custom_event", 1, 0]])
 
+    def test_page_view_sent_before_consent_counts(self):
+        url = "https://shop.example/"
+        ping = {**hit("page_view", url), "phase": "przed"}
+        model = build_data_layer({"A": {}, "C": {"datalayer": [{"url": url, "datalayer": []}], "ga4": [ping]}})
+        self.assertEqual(model["matrix"][0][:3], ["główna", "page_view", "wysłane do GA4"])
+
     def test_aggregate_parameters_across_products_and_pages(self):
         url1, url2 = "https://shop.example/p1", "https://shop.example/p2"
         product = {"event": "view_item", "ecommerce": {"currency": "PLN", "value": 30, "items": [

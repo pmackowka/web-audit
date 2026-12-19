@@ -92,7 +92,7 @@ def page_type(page: dict, hits: list[dict], index: int) -> str:
 
 def collect_observations(p: dict, mode: str) -> list[dict]:
     pages = p.get("datalayer", [])
-    hits = [h for h in p.get("ga4", []) if mode != "C" or h.get("phase") == "po"]
+    hits = p.get("ga4", [])  # także pingi sprzed zgody: page_view wychodzi przed kliknięciem w baner
     observations = []
     used = set()
     legacy_counts = Counter(url_key(pg["url"]) for pg in pages if "request_start" not in pg)
@@ -301,6 +301,9 @@ def aggregate_parameters(observations: list[dict]) -> list[list]:
             if unmatched:
                 difference += f"; {unmatched} bez jednoznacznej pary"
             weight = "wysoka" if defects and reference.startswith("wymagany") else "—"
+            if weight == "wysoka" and name in ("view_promotion", "select_promotion") and field.startswith("items[]") \
+                    and all(any(item.get(k) for item in p.get("items", []) for k in ("promotion_id", "promotion_name")) for p in ga):
+                weight = "niska"  # promocja bez produktu: raport promocji i tak ma jej id/nazwę
             if weight == "—" and field == "items" and name == "select_promotion" and defects:
                 weight = "średnia"  # Brak items ogranicza raport promocji (referencja GA4).
             if weight == "—" and field in ("value", "items[].price") and (ga_stats["błędny"] or ga_stats["niespójna suma"]):
