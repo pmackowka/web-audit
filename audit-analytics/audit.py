@@ -9,8 +9,8 @@ Trzy przebiegi tej samej strony, każdy w świeżym kontekście przeglądarki:
     C – po kliknięciu „akceptuj wszystkie”.
 B i C są pomijane, gdy w przebiegu A nie znaleziono odpowiedniego przycisku.
 
-Wynik: reports/RRRR-MM-DD-<firma>/ z RAPORT.md (szkic z tabelami), screenshots/ (plansze dowodowe) i raw/.
-Sekcje „Podsumowanie” i „Wnioski” uzupełnia człowiek albo Claude wg CLAUDE.md.
+Wynik: reports/RRRR-MM-DD-<firma>/ z report.json, report.html, screenshots/ (plansze dowodowe) i raw/.
+Audytor uzupełnia findings.json wg CLAUDE.md.
 """
 
 import argparse
@@ -19,7 +19,6 @@ import datetime as dt
 import json
 import re
 import shutil
-import string
 import time
 import zlib
 from collections import Counter, defaultdict
@@ -30,9 +29,10 @@ from playwright.sync_api import TimeoutError as PWTimeout
 from playwright.sync_api import sync_playwright
 
 from evidence import render_evidence
+from report import render_report
 
 ROOT = Path(__file__).parent
-REPORTS = ROOT / "reports"  # raporty obok kodu modułu
+REPORTS = ROOT / "reports"
 VIEWPORT = {"width": 1440, "height": 900}
 
 # Znane CMP: (nazwa, selektor „odrzuć”, selektor „akceptuj”).
@@ -708,33 +708,23 @@ def privacy_score(passes: dict) -> tuple[int, str]:
     return 100 - sum(pts for _, pts in penalties), detail
 
 
-def md_table(header: list[str], rows: list[list]) -> str:
-    if not rows:
-        return "_brak_"
-    esc = lambda v: str(v).replace("|", "\\|").replace("\n", " ")
-    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
-    lines += ["| " + " | ".join(esc(v) for v in row) + " |" for row in rows]
-    return "\n".join(lines)
-
-
-def build_report(url, slug, passes, secrets, evidence) -> str:
+def build_report(url, slug, date, passes, secrets, evidence) -> dict:
     mask = make_masker(secrets)
     site_host = urlsplit(passes["A"]["final_url"]).hostname
-    modes = list(passes)
     now = time.time()
-    v = {"slug": slug, "date": dt.date.today().isoformat(), "url": mask(url), "site_host": site_host}
+    v = {"slug": mask(slug), "date": date, "url": mask(url), "site_host": mask(site_host)}
     v["score"], v["score_detail"] = privacy_score(passes)
+
+    def table(headers, rows):
+        return {"headers": headers, "rows": [[mask(c) if isinstance(c, str) else c for c in r] for r in rows]}
 
     # Przebiegi
     rows = []
     for m, p in passes.items():
         rows.append([m, p["click"] or "—", p["buttons"]["reject"] or "—", p["buttons"]["accept"] or "—",
                      len(p["requests"])])
-    v["passes"] = md_table(["Przebieg", "Kliknięto", "Przycisk „odrzuć”", "Przycisk „akceptuj”", "Żądania"],
-                           [[mask(c) for c in r] for r in rows])
-    skipped = [m for m in "BC" if m not in passes]
-    if skipped:
-        v["passes"] += f"\n\nPominięte przebiegi: {', '.join(skipped)} — brak odpowiedniego przycisku w banerze (przebieg A)."
+    v["passes"] = table(["Przebieg", "Kliknięto", "Przycisk „odrzuć”", "Przycisk „akceptuj”", "Żądania"], rows)
+    v["skipped"] = [m for m in "BC" if m not in passes]
 
     # Zgody
     g = passes["A"]["globals"]
@@ -762,14 +752,15 @@ def build_report(url, slug, passes, secrets, evidence) -> str:
             if cnt:
                 track_rows.append([m, ph, "; ".join(f"{t} ×{n}" for t, n in cnt.most_common())])
     cm_mode, cm_rows = classify_consent(passes)
-    v["consent"] = "\n\n".join([
-        f"- CMP: {', '.join(sorted(set(filter(None, cmp_found)))) or 'nie wykryto'}; IAB TCF (`__tcfapi`): {'tak' if tcf else 'nie'}.",
-        f"**Tryb Consent Mode (automatycznie): {cm_mode}**\n\n" + md_table(["Kontrola", "Wynik", "Waga"], cm_rows),
-        "**Komendy `gtag('consent', …)` w dataLayer**\n\n" + md_table(["Przebieg", "Komenda"], consent_cmds),
-        "**Parametry Consent Mode w żądaniach GA4** (faza = przed/po kliknięciu w baner)\n\n"
-        + md_table(["Przebieg", "Faza", "gcs", "gcd", "Zdarzenia GA4"], gcs_rows),
-        "**Żądania narzędzi śledzących/monitorujących**\n\n" + md_table(["Przebieg", "Faza", "Narzędzie × żądania"], track_rows),
-    ])
+    v["consent"] = {
+        "cmp": ", ".join(sorted(set(filter(None, cmp_found)))) or "nie wykryto",
+        "tcf": tcf,
+        "mode": cm_mode,
+        "checks": table(["Kontrola", "Wynik", "Waga"], cm_rows),
+        "commands": table(["Przebieg", "Komenda"], consent_cmds),
+        "parameters": table(["Przebieg", "Faza", "gcs", "gcd", "Zdarzenia GA4"], gcs_rows),
+        "tracking": table(["Przebieg", "Faza", "Narzędzie × żądania"], track_rows),
+    }
 
     # Tagi
     all_urls = [(m, r) for m, p in passes.items() for r in p["requests"]]
@@ -792,16 +783,15 @@ def build_report(url, slug, passes, secrets, evidence) -> str:
                    and not re.search(r"google-analytics\.com|analytics\.google\.com", r["host"])}
                   | {r["host"] for m, r in all_urls if re.search(r"/gtm\.js\?id=", r["url"]) and "googletagmanager.com" not in r["host"]})
     pv = Counter((h["params"].get("tid"), h["phase"]) for h in passes["A"]["ga4"] if h["params"].get("en") == "page_view")
-    v["tags"] = "\n".join([
-        md_table(["Typ", "Identyfikatory"], [[k, ", ".join(sorted(s))] for k, s in sorted(ids.items())]),
-        "",
-        f"- Wczytania skryptów GTM/gtag w przebiegu A: {', '.join(f'{k} ×{n}' for k, n in gtm_loads.items()) or 'brak'}.",
-        f"- `page_view` na identyfikator GA4 w przebiegu A: {', '.join(f'{t} ×{n}' for (t, _), n in pv.items()) or 'brak'}.",
-        f"- Server-side GTM / własny endpoint: {', '.join(sgtm) or 'nie wykryto'}.",
-        "- Datadog Session Replay: body żądań `/api/v2/replay` to blob multipart — Playwright go nie zapisuje; ocena tylko na podstawie faktu wysyłki." if any("/api/v2/replay" in r["url"] for _, r in all_urls) else "",
-        f"- Globalne obiekty (A): " + ", ".join(k for k, val in g.items() if val is True) + ".",
-        "- Narzędzia wg żądań (wszystkie przebiegi): " + "; ".join(f"{t} ×{n}" for t, n in tools_seen.most_common()) + ".",
-    ])
+    v["tags"] = {
+        "ids": table(["Typ", "Identyfikatory"], [[k, ", ".join(sorted(s))] for k, s in sorted(ids.items())]),
+        "gtm_loads": mask(", ".join(f"{k} ×{n}" for k, n in gtm_loads.items())) or "brak",
+        "page_views": mask(", ".join(f"{t} ×{n}" for (t, _), n in pv.items())) or "brak",
+        "sgtm": mask(", ".join(sgtm)) or "nie wykryto",
+        "datadog_replay": any("/api/v2/replay" in r["url"] for _, r in all_urls),
+        "globals": mask(", ".join(k for k, val in g.items() if val is True)) or "brak",
+        "tools": mask("; ".join(f"{t} ×{n}" for t, n in tools_seen.most_common())) or "brak",
+    }
 
     # GA4
     ga_rows = []
@@ -810,30 +800,32 @@ def build_report(url, slug, passes, secrets, evidence) -> str:
             pr = h["params"]
             extra = {k: val for k, val in pr.items() if k.startswith(("ep.", "epn.", "up.", "upn."))}
             ga_rows.append([m, h["phase"], h["t"], pr.get("en"), pr.get("tid"), pr.get("cid"), pr.get("sid"),
-                            mask(pr.get("dl")) or "—", mask(pr.get("dr")) or "—", pr.get("gcs") or "—", pr.get("gcd") or "—",
-                            mask(json.dumps(extra, ensure_ascii=False)) if extra else "—"])
+                            pr.get("dl") or "—", pr.get("dr") or "—", pr.get("gcs") or "—", pr.get("gcd") or "—",
+                            json.dumps(extra, ensure_ascii=False) if extra else "—"])
     events = Counter((m, h["params"].get("en")) for m, p in passes.items() for h in p["ga4"])
-    v["ga4"] = ("Zdarzenia: " + (", ".join(f"{m}: {e} ×{n}" for (m, e), n in sorted(events.items(), key=str)) or "brak")
-                + "\n\n" + md_table(["Przebieg", "Faza", "t [s]", "en", "tid", "cid", "sid", "dl", "dr", "gcs", "gcd", "ep./up."], ga_rows))
+    v["ga4"] = {
+        "events": mask(", ".join(f"{m}: {e} ×{n}" for (m, e), n in sorted(events.items(), key=str))) or "brak",
+        "hits": table(["Przebieg", "Faza", "t [s]", "en", "tid", "cid", "sid", "dl", "dr", "gcs", "gcd", "ep./up."], ga_rows),
+    }
 
     # E-commerce: walidujemy przebieg z największą szansą na odpalone tagi (C po akceptacji, inaczej A)
     em = "C" if "C" in passes else "A"
     ec_rows, ec_seen = validate_ecommerce(passes[em]["datalayer"], passes[em]["ga4"])
-    pages = ", ".join(f"`{mask(pg['url'])}`" for pg in passes[em]["datalayer"])
-    v["ecommerce"] = (f"Przebieg {em}, strony: {pages}.\n\nZdarzenia e-commerce w dataLayer: "
-                      + (", ".join(f"{e} ×{n}" for e, n in ec_seen.items())
-                         or "nie wykryto. Strona bez sprzedaży → sekcja nie dotyczy; sklep → uruchom ponownie z `--extra-url` (kategoria, produkt)")
-                      + ".\n\n" + (md_table(["Strona", "Zdarzenie", "Problem", "Waga"], [[mask(r[0]), *r[1:]] for r in ec_rows])
-                                     if ec_seen else "")).rstrip()
+    v["ecommerce"] = {
+        "mode": em,
+        "pages": [mask(pg["url"]) for pg in passes[em]["datalayer"]],
+        "events": mask(", ".join(f"{event} ×{count}" for event, count in ec_seen.items())),
+        "checks": table(["Strona", "Zdarzenie", "Problem", "Waga"], ec_rows),
+    }
 
     # Wycieki
     leak_rows = []
     for m, p in passes.items():
         for l in p["leaks"]:
             tool = classify(l["req"]["url"])[0] or l["host"]
-            proof = next((f"`screenshots/{e['file']}`" for e in evidence if e["mode"] == m and e["tool"] == tool), "—")
-            leak_rows.append([m, l["phase"], l["t"], l["host"], l["where"], mask("; ".join(l["what"])), proof])
-    v["leaks"] = md_table(["Przebieg", "Faza", "t [s]", "Host", "Gdzie", "Co", "Dowód"], leak_rows)
+            proof = next((f"screenshots/{e['file']}" for e in evidence if e["mode"] == m and e["tool"] == tool), "—")
+            leak_rows.append([m, l["phase"], l["t"], l["host"], l["where"], "; ".join(l["what"]), proof])
+    v["leaks"] = table(["Przebieg", "Faza", "t [s]", "Host", "Gdzie", "Co", "Dowód"], leak_rows)
 
     # Odbiorcy
     rec = defaultdict(lambda: {"cnt": Counter(), "data": set()})
@@ -860,7 +852,7 @@ def build_report(url, slug, passes, secrets, evidence) -> str:
             tool, company, _ = classify(next(r["url"] for p in passes.values() for r in p["requests"] if r["host"] == host))
         rec_rows.append([host, f"{company or '?'} / {tool or '?'}", *[e["cnt"].get(m, 0) if m in passes else "—" for m in "ABC"],
                          ", ".join(sorted(e["data"])) or "zasoby statyczne"])
-    v["recipients"] = md_table(["Host", "Firma / narzędzie", "A", "B", "C", "Jakie dane"], rec_rows)
+    v["recipients"] = table(["Host", "Firma / narzędzie", "A", "B", "C", "Jakie dane"], rec_rows)
 
     # Ciasteczka
     ck = {}
@@ -868,32 +860,33 @@ def build_report(url, slug, passes, secrets, evidence) -> str:
         for c in p["cookies"]:
             key = (c["name"], c["domain"])
             ck.setdefault(key, {"c": c, "modes": set()})["modes"].add(m)
-    ck_rows = [[mask(n), d, expiry(e["c"], now), cookie_tool(n), *[("✔" if m in e["modes"] else "—") if m in passes else "n/d" for m in "ABC"]]
+    ck_rows = [[n, d, expiry(e["c"], now), cookie_tool(n), *[("✔" if m in e["modes"] else "—") if m in passes else "n/d" for m in "ABC"]]
                for (n, d), e in sorted(ck.items())]
-    v["cookies"] = md_table(["Nazwa", "Domena", "Ważność", "Narzędzie", "A", "B", "C"], ck_rows)
     ls = {k for p in passes.values() for k in (p["storage"].get("localStorage") or {})}
     ss = {k for p in passes.values() for k in (p["storage"].get("sessionStorage") or {})}
-    v["cookies"] += (f"\n\nKlucze localStorage: {mask(', '.join(sorted(ls))) or 'brak'}.  "
-                     f"\nKlucze sessionStorage: {mask(', '.join(sorted(ss))) or 'brak'}.")
+    v["cookies"] = {
+        "table": table(["Nazwa", "Domena", "Ważność", "Narzędzie", "A", "B", "C"], ck_rows),
+        "local_storage": mask(", ".join(sorted(ls))) or "brak",
+        "session_storage": mask(", ".join(sorted(ss))) or "brak",
+    }
 
     # Prywatność
     pr = passes["A"].get("privacy") or {"links": [], "checked": [], "page_mentions_administrator": False}
-    v["privacy"] = "\n".join([
-        f"- Linki o prywatności/cookies na stronie: {len(pr['links'])}.",
-        f"- Strona wprost wskazuje administratora danych: {'tak' if pr['page_mentions_administrator'] else 'nie znaleziono'}.",
-        "", md_table(["Tekst linku", "URL", "HTTP", "Wzmianka o administratorze"],
-                     [[mask(c["text"]), mask(c["href"]), mask(c["status"]), c["mentions_administrator"]] for c in pr["checked"]]),
-    ])
+    v["privacy"] = {
+        "links": len(pr["links"]),
+        "page_mentions_administrator": pr["page_mentions_administrator"],
+        "checked": table(["Tekst linku", "URL", "HTTP", "Wzmianka o administratorze"],
+                         [[c["text"], c["href"], c["status"], c["mentions_administrator"]] for c in pr["checked"]]),
+    }
 
-    v["evidence"] = "\n".join(["- `screenshots/00-strona.png` — strona i adres (przebieg A)"]
-                              + [f"- `screenshots/{e['file']}` — {e['title']}" for e in evidence])
-    template = string.Template((ROOT / "report_template.md").read_text())
-    return template.safe_substitute(v)
+    v["evidence"] = [{"file": "screenshots/00-strona.png", "title": "Strona i adres (przebieg A)"}]
+    v["evidence"] += [{"file": f"screenshots/{e['file']}", "title": mask(e["title"])} for e in evidence]
+    return v
 
 
 def main():
     ap = argparse.ArgumentParser(description="Pasywny audyt analityki i prywatności strony WWW")
-    ap.add_argument("url")
+    ap.add_argument("url", nargs="?", help="adres strony (przy rebuildzie odczytywany z raw/, jeśli pominięty)")
     ap.add_argument("--slug", required=True, help="nazwa firmy w ścieżce, np. acme")
     ap.add_argument("--mask", action="append", default=[], help="tekst do zamaskowania (imię, e-mail); można powtarzać")
     ap.add_argument("--rebuild", action="store_true", help="zbuduj raport z istniejącego raw/ bez wczytywania strony")
@@ -903,16 +896,23 @@ def main():
     args = ap.parse_args()
 
     # Sekrety tylko z głównego URL (adresy --extra-url to publiczne strony sklepu, slug produktu to nie token).
-    secrets = find_secrets(args.url, args.mask)
+    if not args.rebuild and not args.url:
+        ap.error("Podaj URL audytowanej strony")
+    if not re.fullmatch(r"[\w.-]+", args.slug) or args.slug in (".", ".."):
+        ap.error("Slug może zawierać tylko litery, cyfry, kropki, myślniki i podkreślenia")
+    secrets = find_secrets(args.url, args.mask) if args.url else args.mask
     if args.rebuild:  # najnowszy istniejący audyt tej firmy, niezależnie od dzisiejszej daty
-        found = sorted(REPORTS.glob(f"????-??-??-{args.slug}"))
+        found = sorted(p for p in REPORTS.glob(f"????-??-??-{args.slug}") if (p / "raw" / "A" / "pass.json").is_file())
         if not found:
             raise SystemExit(f"Brak audytu dla slug „{args.slug}” w reports/")
         out = found[-1]
         saved = out / "raw" / "secrets.json"  # --mask z przechwycenia działa też przy rebuildzie
         passes = load_passes(out)
+        if not args.url:
+            first = passes["A"]["requests"]
+            args.url = first[0]["url"] if first else passes["A"]["final_url"]
         # Tokeny także z adresów faktycznie wczytanych (pierwsze żądanie przebiegu i final_url) — rebuild z innym URL-em
-        # albo bez secrets.json nie może zdjąć maskowania w publicznym raporcie.
+        # albo bez secrets.json nie może zdjąć maskowania w raporcie.
         seen = [u for p in passes.values() for u in (p["requests"][0]["url"] if p["requests"] else None, p["final_url"]) if u]
         secrets = sorted(set(secrets).union(json.loads(saved.read_text()) if saved.exists() else [],
                                             *(find_secrets(u, []) for u in seen)), key=len, reverse=True)
@@ -930,9 +930,10 @@ def main():
         p["leaks"] = leak_hits(p["requests"], site_host, secrets)
     evidence = select_evidence(passes, out)
     render_evidence(evidence, passes, args.url, out, make_masker(secrets))
-    report = build_report(args.url, args.slug, passes, secrets, evidence)
-    (out / "RAPORT.md").write_text(report)
-    print(f"Gotowe: {out / 'RAPORT.md'}")
+    report = build_report(args.url, args.slug, out.name[:10], passes, secrets, evidence)
+    (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    render_report(out, make_masker(secrets))
+    print(f"Gotowe: {out / 'report.html'}")
 
 
 def load_passes(out: Path) -> dict:

@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audyt analityki i prywatności — {{ r.slug }}</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --surface: #ffffff; --text: #1d1d1b; --muted: #6b6b66;
+    --border: #e4e4df; --ok: #1f7a4d; --ok-bg: #e3f3ea; --bad: #b42318; --bad-bg: #fde8e6;
+    --warn: #8a5a00; --warn-bg: #fdf1d8; --track: #ecece7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #141413; --surface: #1d1d1b; --text: #ecece7; --muted: #a3a39c;
+      --border: #33332f; --ok: #5cc48c; --ok-bg: #173226; --bad: #f2877c; --bad-bg: #3a1c19;
+      --warn: #e7b65a; --warn-bg: #352a14; --track: #2b2b28;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 40px 0 12px; }
+  .meta { color: var(--muted); margin: 0 0 12px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .tile .label { color: var(--muted); font-size: 13px; }
+  .tile .value { font-size: 32px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .tile .hint { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .bar { height: 8px; background: var(--track); border-radius: 4px; overflow: hidden; margin-top: 8px; }
+  .bar > span { display: block; height: 100%; background: var(--ok); }
+  .bar.partial > span { background: var(--bad); }
+  .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  tr:last-child td { border-bottom: none; }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .pill.krytyczna, .pill.wysoka { background: var(--bad-bg); color: var(--bad); }
+  .pill.średnia { background: var(--warn-bg); color: var(--warn); }
+  .pill.niska { background: var(--track); color: var(--text); }
+  h3 { font-size: 15px; margin: 20px 0 8px; }
+  .finding { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    margin-bottom: 12px; padding: 16px; }
+  .finding h3 { margin: 0 0 12px; font-size: 16px; }
+  .finding p { margin: 8px 0; white-space: pre-wrap; }
+  .summary { white-space: pre-wrap; }
+  td, code, .meta, .finding, .summary { overflow-wrap: anywhere; }
+  figure { margin: 12px 0; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+  figure img { display: block; width: 100%; height: auto; margin: 8px 0 0; }
+  .small { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+{% macro table(data) %}
+  {% if data.rows %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr>{% for header in data.headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for row in data.rows %}
+        <tr>{% for cell in row %}<td>{{ '—' if cell is none else cell }}</td>{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="small">Brak danych.</p>
+  {% endif %}
+{% endmacro %}
+<main>
+  <h1>Audyt analityki i prywatności — {{ r.slug }}</h1>
+  <p class="meta">{{ r.url }} · {{ r.date }}</p>
+  <div class="tile">
+    <div class="label">Wynik prywatności i zgód</div>
+    <div class="value">{{ r.score }}/100</div>
+    <div class="bar {{ 'partial' if r.score < 100 else '' }}"><span style="width: {{ r.score }}%"></span></div>
+    <div class="hint">{{ r.score_detail }}. Wynik obliczony z ruchu sieciowego.</div>
+  </div>
+
+  {% if review is not none %}
+    <h2>Podsumowanie audytora</h2>
+    {% if review.summary %}<p class="summary">{{ mask(review.summary) }}</p>{% endif %}
+    {% for f in review.findings %}
+    <article class="finding">
+      <h3><span class="pill {{ f.severity }}">{{ f.severity }}</span> {{ mask(f.title | default('')) }}</h3>
+      {% if f.observed %}<p><strong>Obserwacja</strong> · {{ mask(f.observed) }}</p>{% endif %}
+      {% if f.why_it_matters %}<p><strong>Znaczenie</strong> · {{ mask(f.why_it_matters) }}</p>{% endif %}
+      {% if f.fix %}<p><strong>Poprawka</strong> · {{ mask(f.fix) }}</p>{% endif %}
+      {% if f.evidence %}
+      <p><strong>Dowody</strong></p>
+      <ul>{% for item in f.evidence %}<li>{{ mask(item) }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if f.interview_question %}<p><strong>Pytanie do rozmowy</strong> · {{ mask(f.interview_question) }}</p>{% endif %}
+    </article>
+    {% endfor %}
+    {% if review.ok %}
+    <h3>Co działa poprawnie</h3>
+    <ul>{% for item in review.ok %}<li>{{ mask(item) }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if review.not_verified %}
+    <h3>Czego nie sprawdzono</h3>
+    <ul>{% for item in review.not_verified %}<li>{{ mask(item) }}</li>{% endfor %}</ul>
+    {% endif %}
+  {% endif %}
+
+  <h2>Przebiegi</h2>
+  <p class="small">Audyt pasywny. Trzy wczytania strony w świeżym kontekście Chromium (pl-PL, 1440×900): A bez interakcji, B po odrzuceniu, C po akceptacji. Tokeny i dane osobowe są maskowane.</p>
+  {{ table(r.passes) }}
+  {% if r.skipped %}<p class="small">Pominięte przebiegi: {{ r.skipped | join(', ') }} — brak odpowiedniego przycisku w banerze (przebieg A).</p>{% endif %}
+
+  <h2>Zgody</h2>
+  <p>CMP: {{ r.consent.cmp }} · IAB TCF (<code>__tcfapi</code>): {{ 'tak' if r.consent.tcf else 'nie' }}.</p>
+  <h3>Tryb Consent Mode (automatycznie): {{ r.consent.mode }}</h3>
+  {{ table(r.consent.checks) }}
+  <h3>Komendy <code>gtag('consent', …)</code> w dataLayer</h3>
+  {{ table(r.consent.commands) }}
+  <h3>Parametry Consent Mode w żądaniach GA4</h3>
+  <p class="small">Faza oznacza moment przed lub po kliknięciu w baner.</p>
+  {{ table(r.consent.parameters) }}
+  <h3>Żądania narzędzi śledzących i monitorujących</h3>
+  {{ table(r.consent.tracking) }}
+
+  <h2>Tagi</h2>
+  {{ table(r.tags.ids) }}
+  <ul>
+    <li>Wczytania skryptów GTM/gtag w przebiegu A: {{ r.tags.gtm_loads }}.</li>
+    <li><code>page_view</code> na identyfikator GA4 w przebiegu A: {{ r.tags.page_views }}.</li>
+    <li>Server-side GTM / własny endpoint: {{ r.tags.sgtm }}.</li>
+    {% if r.tags.datadog_replay %}<li>Datadog Session Replay: body żądań <code>/api/v2/replay</code> to blob multipart. Playwright go nie zapisuje, więc ocena dotyczy faktu wysyłki.</li>{% endif %}
+    <li>Globalne obiekty (A): {{ r.tags.globals }}.</li>
+    <li>Narzędzia wg żądań (wszystkie przebiegi): {{ r.tags.tools }}.</li>
+  </ul>
+
+  <h2>GA4 — żądania collect</h2>
+  <p>Zdarzenia: {{ r.ga4.events }}</p>
+  {{ table(r.ga4.hits) }}
+
+  <h2>Wycieki danych do zewnętrznych hostów</h2>
+  <p class="small">Szukane: token z URL, e-maile, telefony w URL żądania, nagłówku Referer i body.</p>
+  {{ table(r.leaks) }}
+
+  <h2>Odbiorcy danych</h2>
+  <p class="small">Hosty spoza domeny <code>{{ r.site_host }}</code>. Liczby oznaczają żądania w przebiegach A/B/C.</p>
+  {{ table(r.recipients) }}
+
+  <h2>Ciasteczka i storage</h2>
+  <p class="small">Narzędzie przypisane heurystycznie po nazwie ciasteczka.</p>
+  {{ table(r.cookies.table) }}
+  <p>Klucze localStorage: {{ r.cookies.local_storage }}.<br>Klucze sessionStorage: {{ r.cookies.session_storage }}.</p>
+
+  <h2>Polityka prywatności i administrator danych</h2>
+  <ul>
+    <li>Linki o prywatności/cookies na stronie: {{ r.privacy.links }}.</li>
+    <li>Strona wprost wskazuje administratora danych: {{ 'tak' if r.privacy.page_mentions_administrator else 'nie znaleziono' }}.</li>
+  </ul>
+  {{ table(r.privacy.checked) }}
+
+  <h2>E-commerce — zgodność z wytycznymi Google</h2>
+  <p class="small">Pushe <code>ecommerce</code> porównane z <a href="https://developers.google.com/analytics/devguides/collection/ga4/reference/events">referencją zdarzeń GA4</a> i <a href="https://developers.google.com/analytics/devguides/collection/ga4/ecommerce?client_type=gtm">wdrożeniem przez GTM</a>. Audyt pasywny obejmuje zdarzenia odpalane bez interakcji, np. <code>view_item_list</code>, <code>view_item</code>, <code>view_promotion</code>.</p>
+  <p>Przebieg {{ r.ecommerce.mode }}. Strony: {{ r.ecommerce.pages | join(', ') }}.</p>
+  {% if r.ecommerce.events %}
+  <p>Zdarzenia e-commerce w dataLayer: {{ r.ecommerce.events }}.</p>
+  {{ table(r.ecommerce.checks) }}
+  {% else %}
+  <p>Nie wykryto zdarzeń e-commerce w dataLayer. W sklepie uwzględnij adresy kategorii i produktu (<code>--extra-url</code>).</p>
+  {% endif %}
+
+  <h2>Dowody</h2>
+  <p class="small">Plansze z przechwyconego ruchu (HAR) pokazują adres strony, czas wysłania, numer wpisu w HAR i parametry żądania z podświetlonymi danymi.</p>
+  {% for item in r.evidence %}
+  <figure>
+    <figcaption>{{ item.title }} · <code>{{ item.file }}</code></figcaption>
+    <a href="{{ item.file }}"><img src="{{ item.file }}" alt="{{ item.title }}" loading="lazy"></a>
+  </figure>
+  {% endfor %}
+</main>
+</body>
+</html>

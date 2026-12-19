@@ -52,7 +52,7 @@ def _rows(pairs, mask) -> str:
     out = []
     for k, v in pairs:
         cell = _hl(v, mask)
-        out.append(f'<tr class="{"hit" if "<mark>" in cell else ""}"><td class="k">{html.escape(k)}</td><td>{cell}</td></tr>')
+        out.append(f'<tr class="{"hit" if "<mark>" in cell else ""}"><td class="k">{html.escape(mask(k))}</td><td>{cell}</td></tr>')
     return "<table>" + "".join(out) + "</table>"
 
 
@@ -81,7 +81,8 @@ def _payload(req: dict, mask) -> str:
     frags = _snippets(body, mask)
     if frags:
         return f"<pre>{len(frags)} fragment(y) body z trafieniami:</pre>" + "".join(f"<pre>{_hl(f, lambda x: x)}</pre>" for f in frags)
-    return f"<pre>{_hl(body[:600] + ('⋯' if len(body) > 600 else ''), mask)}</pre>"
+    text = mask(body)
+    return f"<pre>{_hl(text[:600] + ('⋯' if len(text) > 600 else ''), lambda x: x)}</pre>"
 
 
 def _when(har) -> str:
@@ -105,7 +106,7 @@ def _card(item: dict, page_url: str, mask) -> str:
     headers = [("Request Method", r["method"]), ("Status Code", str(har["status"]) if har else "?"),
                ("Resource Type", r["type"]), ("Referer", r.get("referer") or "—")]
     return f"""<div class="card">{_bar(page_url, _when(har), mask)}
-<h1>{html.escape(item['title'])}<span class="badge">{badge}</span></h1>
+<h1>{html.escape(mask(item['title']))}<span class="badge">{badge}</span></h1>
 <div class="meta">Przebieg {MODES[item['mode']]} · faza: {phase} · +{r['t']} s od wejścia ·
 HAR: <code>raw/{item['mode']}/network.har</code>, wpis #{har['n'] if har else '?'}{found}</div>
 <div class="sec"><h2>General</h2>{_rows([("Request URL", r["url"].split("?")[0])] + headers, mask)}</div>

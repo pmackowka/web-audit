@@ -3,4 +3,4 @@ name = "audit-analytics"
 version = "0.1.0"
 description = "Pasywne audyty wdrożenia analityki i prywatności na stronach WWW"
 requires-python = ">=3.11"
-dependencies = ["playwright"]
+dependencies = ["jinja2", "playwright"]
