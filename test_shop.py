@@ -13,6 +13,7 @@ from playwright.sync_api import sync_playwright
 
 from audit import ga4_hits, run_pass
 from data_layer import build_data_layer
+from shop import find_action, find_product_link
 
 
 @contextmanager
@@ -55,13 +56,35 @@ class ShopSelection(unittest.TestCase):
                 self.assertEqual(explicit["selection"], {"list": None, "product": origin + "/product.html"})
             browser.close()
 
+    def test_home_is_not_a_listing_and_sticky_cta_is_not_ambiguous(self):
+        pages = {
+            "index.html": '<div data-product-id="1"><a href="/product.html">A 1 PLN</a></div><div data-product-id="2">B</div><nav><a href="/category.html">Kategoria</a></nav>',
+            "category.html": '<div data-product-id="1"><a href="/other.html">C 2 PLN</a></div><div data-product-id="2">D</div>',
+            "product.html": '<script type="application/ld+json">{"@type":"Product"}</script>',
+            "other.html": '<script type="application/ld+json">{"@type":"Product"}</script><button id="main">Dodaj do koszyka</button><button>Dodaj do koszyka</button><button>Do koszyka</button><button>Do koszyka</button>',
+        }
+        with local_site(pages) as origin, tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            with patch("audit.wait_idle"), patch("audit.scroll_and_settle"):
+                found = run_pass(browser, origin + "/", "A", Path(tmp), [], [])
+            self.assertEqual(found["selection"], {"list": origin + "/category.html", "product": origin + "/other.html"})
+            page = browser.new_page()
+            page.goto(origin + "/other.html")
+            self.assertEqual(find_action(page, "add_to_cart", origin).get_attribute("id"), "main")
+            page.set_content('<div style="position:relative"><a href="https://x.example/p">Obrazek</a><a href="https://x.example/p" title="Produkt" style="position:absolute;inset:0"></a></div>')
+            self.assertEqual(find_product_link(page, "https://x.example/p", "https://x.example/").get_attribute("title"), "Produkt")
+            page.set_content("<button>Do koszyka</button><button>Do koszyka</button>")
+            self.assertIsNone(find_action(page, "add_to_cart", origin))
+            browser.close()
+
     def test_shopping_stops_at_checkout_and_skips_non_shop(self):
         banner = '<div style="position:fixed;bottom:0">Pliki cookie <button onclick="this.parentElement.remove()">Akceptuję wszystkie</button></div>'
         pages = {
             "index.html": banner + '<nav><a href="/category.html">Kategoria</a></nav><a href="/product.html">Produkt 10 PLN</a>',
             "category.html": '<script type="application/ld+json">{"@type":"ItemList","itemListElement":[{"item":{"@type":"Product"}}]}</script><a href="/product.html" onclick="window.dataLayer.push({event:\'select_item\'})">Produkt</a><script>window.dataLayer=[{event:"view_item_list"}]</script>',
             "product.html": '<script type="application/ld+json">{"@type":"Product","name":"Produkt"}</script><script>window.dataLayer=[{event:"view_item"}];fetch("/g/collect?en=view_item&tid=G-LOCAL&dl="+encodeURIComponent(location.href))</script><a href="/cart.html" onclick="window.dataLayer.push({event:\'add_to_cart\'})">Dodaj do koszyka</a><button onclick="location.href=\'/danger.html\'">Kup teraz</button>',
-            "cart.html": '<h1>Koszyk</h1><p>Produkt</p><a href="/checkout.html">Przejdź do kasy</a><script>window.dataLayer=[{event:"view_cart"}]</script>',
+            "cart.html": '<h1>Koszyk</h1><p>Produkt</p><a href="/login.html">Przejdź do kasy</a><script>window.dataLayer=[{event:"view_cart"}]</script>',
+            "login.html": '<h1>Zaloguj się</h1><form action="/danger.html"><input name="email" required><button>Zaloguj</button></form><button type="button" onclick="location.href=\'/checkout.html\'">Kup bez rejestracji</button><a href="/checkout.html">Kup bez rejestracji</a>',
             "checkout.html": '<h1>Adres dostawy</h1><form action="/danger.html"><input name="email"><button>Zamawiam i płacę</button></form><button onclick="location.href=\'/danger.html\'">Kup teraz</button><script>window.dataLayer=[{event:"begin_checkout"}]</script>',
             "variant-list.html": '<script type="application/ld+json">{"@type":"ItemList","itemListElement":[{"item":{"@type":"Product"}}]}</script><a href="/variant.html">Wariant</a>',
             "variant.html": '<script type="application/ld+json">{"@type":"Product","name":"Wariant"}</script><button disabled>Dodaj do koszyka</button><button onclick="location.href=\'/danger.html\'">Kup teraz</button>',

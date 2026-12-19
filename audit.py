@@ -31,7 +31,7 @@ from playwright.sync_api import sync_playwright
 from evidence import render_evidence
 from data_layer import ECOM_EVENTS, VALUE_EVENTS, UA_KEYS, NUMERIC, build_data_layer, is_num
 from report import render_report
-from shop import LINKS_JS, PAGE_KIND_JS, UNSAFE_ACTION_URL, find_action, find_product_link, link_candidates, page_stage, same_origin
+from shop import LINKS_JS, PAGE_KIND_JS, PRODUCT_HINT, UNSAFE_ACTION_URL, find_action, find_guest_checkout, find_product_link, link_candidates, page_stage, same_origin
 
 ROOT = Path(__file__).parent
 REPORTS = ROOT / "reports"
@@ -439,6 +439,8 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
     scroll_and_settle(page)
 
     page_type = safe_eval(page, PAGE_KIND_JS) or "unknown"
+    if page_type == "list" and urlsplit(page.url).path in ("", "/"):
+        page_type = "unknown"  # karuzele na stronie głównej nie czynią z niej listingu
     record_page(page, res, 0, page_type if page_type != "unknown" else "home")
     if mode == "A" and not extra_urls and page_type in ("list", "product"):
         res["selection"][page_type] = page.url
@@ -476,10 +478,14 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
         if mode != "A" or kind not in ("list", "product"):
             continue
         if automatic and kind == "list":
-            links = {urldefrag(link["url"]).url for link in (safe_eval(page, LINKS_JS) or [])}
+            found = safe_eval(page, LINKS_JS) or []
+            links = {urldefrag(link["url"]).url for link in found}
             if not selection["list"] or selection["product"] in links:
                 selection["list"] = page.url
                 list_links = links
+                if selection["product"] not in links:  # sprawdź też produkt z samego listingu
+                    products = [link for link in found if link["product"] or PRODUCT_HINT.search(link["url"])]
+                    candidates[:0] = link_candidates(products, page.url, mask_texts)
         elif not selection[kind] or (automatic and kind == "product" and page.url in list_links):
             selection[kind] = page.url
     if mode == "C":
@@ -620,6 +626,10 @@ def shopping_path(page, res, unloaded) -> dict:
             done("add_to_cart")
         done("view_cart")
         record_shop_action(page, res, unloaded, checkout, "begin_checkout")
+        if same_origin(page.url, origin) and page_stage(page) == "login":
+            guest = find_guest_checkout(page, origin)
+            if guest:
+                record_shop_action(page, res, unloaded, guest, "begin_checkout")
         if not same_origin(page.url, origin) or page_stage(page) != "checkout":
             return stop("Nie potwierdzono pierwszego kroku checkoutu (np. logowanie lub blokada)")
         done("begin_checkout")

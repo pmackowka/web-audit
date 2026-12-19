@@ -3,6 +3,8 @@
 import re
 from urllib.parse import parse_qsl, urldefrag, urlsplit
 
+from playwright.sync_api import Error as PWError
+
 PAGE_KIND_JS = """() => {
   const types = value => (Array.isArray(value) ? value : [value]).map(v => typeof v === 'string' ? v.split('/').pop() : v);
   const roots = [];
@@ -43,7 +45,7 @@ LINKS_JS = """() => Array.from(document.querySelectorAll('a[href]:not([download]
 }))"""
 
 # Adresy działań, konta i jednorazowe linki są poza zakresem automatycznej nawigacji.
-UNSAFE_SHOP_LINK = re.compile(r"withdraw|wycofa|revoke|delete|remove|unsubscribe|wypisz|logout|wyloguj|token|confirm|potwierd|login|logowanie|register|rejestr|checkout|koszyk|cart|basket|add.to.cart|buy.now|kup.teraz|payment|platnosc|zamowienie|order", re.I)
+UNSAFE_SHOP_LINK = re.compile(r"withdraw|wycofa|revoke|delete|remove|unsubscribe|wypisz|logout|wyloguj|token|confirm|potwierd|login|logowanie|register|rejestr|checkout|koszyk|cart|basket|konto|account|sponsored=true|add.to.cart|buy.now|kup.teraz|payment|platnosc|zamowienie|order", re.I)
 PRODUCT_HINT = re.compile(r"(?:/p/|/produkt(?:y)?/|/product(?:s)?/|/dp/|/item/)", re.I)
 LIST_HINT = re.compile(r"(?:kategor|category|catalog|kolekcj|collection|listing)", re.I)
 
@@ -82,9 +84,10 @@ def link_candidates(links: list[dict], origin: str, secrets: list[str]) -> list[
 # Etykiety są dokładne. Nie rozszerzamy słownika na „dalej”, „kup” ani „potwierdź”.
 ACTION_LABELS = {
     "add_to_cart": ("Dodaj do koszyka", "Do koszyka", "Add to cart", "Add to basket"),
-    "view_cart": ("Koszyk", "Przejdź do koszyka", "Zobacz koszyk", "View cart", "Go to cart", "View basket"),
-    "begin_checkout": ("Przejdź do kasy", "Do kasy", "Przejdź do dostawy", "Przejdź do danych zamówienia", "Checkout", "Proceed to checkout"),
+    "view_cart": ("Przejdź do koszyka", "Zobacz koszyk", "View cart", "Go to cart", "View basket", "Koszyk"),
+    "begin_checkout": ("Przejdź do kasy", "Do kasy", "Przejdź do dostawy", "Wybierz sposób dostawy", "Przejdź do danych zamówienia", "Checkout", "Proceed to checkout"),
 }
+MAIN_CTA = ("Dodaj do koszyka", "Add to cart", "Add to basket")
 UNSAFE_ACTION_URL = re.compile(r"(?:buy.now|place.order|confirm.order|complete.order|pay.now|purchase.now|submit.order|kup.teraz|zamawiam|zloz.zamowienie|zaplac|(?:^|/)(?:purchase|pay|payment|finalize|confirm)(?:/|$))", re.I)
 UNSAFE_ACTION = re.compile(r"kup teraz|kupuj[eę]|zamawiam|zł[oó]ż zam[oó]wienie|zapłać|potwierdz|buy now|place order|pay now|one.click|zaloguj|log in|sign in|rejestr|register", re.I)
 
@@ -101,11 +104,35 @@ def _safe_target(locator, origin: str) -> bool:
 
 
 def find_action(page, step: str, origin: str):
-    labels = re.compile(r"^(?:" + "|".join(re.escape(label) for label in ACTION_LABELS[step]) + r")$", re.I)
-    candidates = [loc for role in ("button", "link") for loc in page.get_by_role(role, name=labels).all()
-                  if _safe_target(loc, origin)]
-    # Dwa różne widoczne cele są niejednoznaczne; nie losujemy przycisku.
-    return candidates[0] if len(candidates) == 1 else None
+    """Etykiety od najbardziej jednoznacznej; dwa różne cele o tej samej etykiecie przerywają."""
+    for label in ACTION_LABELS[step]:
+        exact = re.compile(r"^" + re.escape(label) + r"$", re.I)
+        found = [loc for role in ("button", "link") for loc in page.get_by_role(role, name=exact).all()
+                 if _safe_target(loc, origin)]
+        if not found:
+            continue
+        hrefs = {loc.get_attribute("href") for loc in found}
+        # Karta produktu powtarza główne CTA (np. w przyklejonym nagłówku); pierwsze w DOM to główne.
+        if len(found) == 1 or label in MAIN_CTA or (len(hrefs) == 1 and None not in hrefs):
+            return found[0]
+        return None
+    return None
+
+
+# Bramka logowania przed kasą: tylko wejście jako gość, bez wpisywania i zakładania konta.
+GUEST_LABELS = re.compile(r"^(?:kup bez rejestracji|kontynuuj bez rejestracji|zakupy bez rejestracji|continue as guest|checkout as guest|guest checkout)$", re.I)
+
+
+def find_guest_checkout(page, origin: str):
+    gate = page.get_by_role("button", name=GUEST_LABELS).or_(page.get_by_role("link", name=GUEST_LABELS))
+    try:
+        gate.first.wait_for(timeout=8000)  # ekran logowania bywa dorysowywany po załadowaniu
+    except PWError:
+        return None
+    found = [loc for role in ("link", "button") for loc in page.get_by_role(role, name=GUEST_LABELS).all()
+             if loc.is_visible() and loc.is_enabled() and not loc.evaluate("el => !!el.form?.querySelector(':invalid')")
+             and same_origin(loc.evaluate("el => el.href || el.formAction || location.href"), origin)]
+    return found[0] if found else None  # każda z tych etykiet to wejście jako gość; link ma jawny adres
 
 
 def find_product_link(page, product: str, origin: str):
@@ -119,8 +146,12 @@ def find_product_link(page, product: str, origin: str):
         link = links.nth(index)
         if not link.is_visible():
             continue
-        label = link.evaluate("el => (el.getAttribute('aria-label') || el.innerText || el.querySelector('img')?.alt || '').trim()")
+        label = link.evaluate("el => (el.getAttribute('aria-label') || el.innerText || el.querySelector('img')?.alt || el.title || '').trim()")
         if label and not UNSAFE_ACTION.search(label) and _safe_target(link, origin):
+            try:
+                link.click(trial=True, timeout=2000)  # bez klikania: odrzuca linki przykryte inną warstwą
+            except PWError:
+                continue
             return link
     return None
 
@@ -134,7 +165,7 @@ def page_stage(page) -> str:
         return "login"
     if re.search(r"(?:koszyk (?:jest )?pusty|pusty koszyk|cart is empty|empty cart)", text):
         return "empty_cart"
-    if re.search(r"(?:^|/)(?:checkout|dostawa|shipping|delivery|zamowienie)(?:/|\.|$)", path) or re.search(r"\b(?:dane zamówienia|adres dostawy|checkout|shipping address)\b", headings):
+    if re.search(r"(?:^|/)(?:checkout|dostawa|shipping|delivery|delivery-and-payment|zamowienie)(?:/|\.|$)", path) or re.search(r"\b(?:dane zamówienia|adres dostawy|checkout|shipping address)\b", headings):
         return "checkout"
     if re.search(r"(?:^|/)(?:cart|koszyk|basket)(?:/|\.|$)", path) or re.search(r"\b(?:koszyk|shopping cart|your basket)\b", headings):
         return "cart"
