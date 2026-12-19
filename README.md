@@ -13,6 +13,9 @@ Pasywny audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent 
 ```bash
 make setup                                          # raz: środowisko i przeglądarka
 make audit URL=https://example.com SLUG=example     # audyt i raport (SLUG = nazwa folderu, opcjonalny)
+# SLUG to sama nazwa folderu raportu (datę audyt dodaje sam), np. dla księgarni:
+#   make audit URL=https://www.ksiegarnia.example SLUG=ksiegarnia   ->  reports/<data>-ksiegarnia/
+# bez SLUG folder nazywa się jak domena: reports/<data>-ksiegarnia.example/
 make open-report SLUG=example                       # otwiera raport w Chrome
 ```
 
