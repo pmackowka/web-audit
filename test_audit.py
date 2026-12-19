@@ -103,6 +103,15 @@ class AuditParsers(unittest.TestCase):
     def test_email_regex_skips_versions_and_images(self):
         self.assertEqual(EMAIL_RE.findall("rum@5.23.3 logo@2x.webp jan@example.com"), ["jan@example.com"])
 
+    def test_custom_ecommerce_events_are_informational(self):
+        dl = [{"event": "wlasne_zdarzenie", "ecommerce": {"value": "10", "currency": "abc"}},
+              {"event": "productImpression", "ecommerce": {"impressions": []}}]
+        rows, seen = validate_ecommerce([{"url": "u", "datalayer": dl}], [])
+        self.assertEqual(dict(seen), {"wlasne_zdarzenie": 1, "productImpression": 1})
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(r[3] == "info" and "zdarzenie własne" in r[2] for r in rows))
+        self.assertIn("Universal Analytics", rows[1][2])
+
     def test_ecommerce_gtag_refund_and_value_events(self):
         dl = [["event", "view_item", {"items": [{"item_id": "A"}]}],
               {"ecommerce": None}, {"event": "refund", "ecommerce": {"transaction_id": "T1", "value": 5, "currency": "PLN"}},

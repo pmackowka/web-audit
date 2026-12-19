@@ -607,11 +607,15 @@ def validate_ecommerce(pages: list[dict], ga4: list[dict]) -> tuple[list[list], 
             ev = e.get("event") or "—"
             seen[ev] += 1
             add = lambda problem, weight: rows.append([pg["url"], ev, problem, weight])
+            if ev not in ECOM_EVENTS:
+                detail = "zdarzenie własne spoza zalecanych zdarzeń e-commerce GA4"
+                if UA_KEYS & ec.keys():
+                    detail += f"; pola formatu Universal Analytics: {', '.join(sorted(UA_KEYS & ec.keys()))}"
+                add(detail, "info")
+                continue
             if UA_KEYS & ec.keys():
                 add(f"format Universal Analytics (`{', '.join(sorted(UA_KEYS & ec.keys()))}`) zamiast GA4 `items`", "wysoka")
                 continue
-            if ev not in ECOM_EVENTS:
-                add("nazwa zdarzenia spoza zalecanych zdarzeń e-commerce GA4", "średnia")
             items = ec.get("items")
             if (not isinstance(items, list) or not items) and ev != "refund":
                 add("brak tablicy `items` albo jest pusta", "wysoka")
@@ -896,8 +900,11 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
     # Przebiegi
     rows = []
     for m, p in passes.items():
-        rows.append([m, p["click"] or "—", p["buttons"]["reject"] or "—", p["buttons"]["accept"] or "—",
-                     len(p["requests"])])
+        click = p["click"] or "—"
+        # Starsze raw/ z panelem ustawień zapisywało ścieżkę odmowy bez liczby kliknięć.
+        if m == "B" and "→ zapis bez zgód" in click:
+            click += " (odmowa, 2 kliknięcia)"
+        rows.append([m, click, p["buttons"]["reject"] or "—", p["buttons"]["accept"] or "—", len(p["requests"])])
     v["passes"] = table(["Przebieg", "Kliknięto", "Przycisk „odrzuć”", "Przycisk „akceptuj”", "Żądania"], rows)
     v["skipped"] = [m for m in "BC" if m not in passes]
 

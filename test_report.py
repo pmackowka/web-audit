@@ -15,6 +15,7 @@ class ReportRenderer(unittest.TestCase):
         passes = {"A": {"final_url": url, "click": None, "buttons": {"reject": None, "accept": None},
                         "requests": [], "ga4": [], "leaks": [], "globals": {}, "datalayer": [],
                         "cookies": [], "storage": {}}}
+        passes["B"] = {**passes["A"], "click": "Ustawienia → zapis bez zgód"}
         report = build_report(url, "<script>automatyczny</script>", "2026-01-01", passes, [], [])
         findings = {"findings": [
             {"severity": "niska", "title": "Niska"},
@@ -32,6 +33,7 @@ class ReportRenderer(unittest.TestCase):
             render_report(out, make_masker([]))
             html = (out / "report.html").read_text(encoding="utf-8")
             self.assertNotIn("<script>", html)
+            self.assertIn("Ustawienia → zapis bez zgód (odmowa, 2 kliknięcia)", html)
             self.assertIn("&lt;script&gt;automatyczny&lt;/script&gt;", html)
             positions = [html.index(title) for title in (
                 "&lt;script&gt;krytyczna&lt;/script&gt;", "Wysoka pierwsza", "Wysoka druga", "Średnia", "Niska")]
