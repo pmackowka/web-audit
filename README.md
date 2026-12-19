@@ -6,7 +6,7 @@ make audit-open URL=https://www.example.com
 
 Jedna komenda: audyt strony, raport `reports/<data>-<domena>/report.html` i otwarcie go w Chrome (przed pierwszym uruchomieniem `make setup`). Raport z oceną audytora — lista poprawek od najważniejszej — powstaje w Claude Code: `/analytics-audit https://www.example.com`.
 
-Pasywny audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent Mode v2, zgody, ciasteczka, odbiorcy danych, wycieki tokenów i danych osobowych.
+Audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent Mode v2, zgody, ciasteczka, odbiorcy danych, wycieki tokenów i danych osobowych.
 
 ## Uruchomienie audytu
 
@@ -36,7 +36,7 @@ Bezpośrednie uruchomienie skryptu pozwala podać opcje maskowania `--mask "Jan 
 uv run audit.py https://example.com --slug example --mask "Jan Kowalski"
 ```
 
-W Claude Code: `/analytics-audit <url> <firma>` — uruchamia skrypt i uzupełnia raport wg lokalnego `CLAUDE.md` (poza repozytorium).
+W Claude Code: `/analytics-audit <url> <firma>` — uruchamia skrypt i uzupełnia ocenę audytora.
 
 ## Co sprawdza
 
@@ -46,13 +46,15 @@ Trzy wczytania strony w świeżym kontekście Chromium (pl-PL, 1440×900):
 |---|---|
 | A | brak — stan przed zgodą |
 | B | klik „odrzuć / tylko niezbędne” lub otwarcie rozpoznanego panelu ustawień i zapis wyłączonych zgód |
-| C | klik „akceptuj wszystkie” (pominięty, gdy brak przycisku) |
+| C | klik „akceptuj wszystkie”; w rozpoznanym sklepie jedna ograniczona ścieżka do pierwszego kroku checkoutu |
 
 Każdy przebieg: networkidle + 8 s, przewinięcie do dołu, 4 s. Zbierane: HAR z treścią, log żądań z body POST, ciasteczka, localStorage/sessionStorage, `window.dataLayer`.
 
-`--extra-url` dokłada w każdym przebiegu kolejne strony (wejście pod adres, przewinięcie) — potrzebne do walidacji e-commerce, bo strona główna rzadko wysyła zdarzenia produktowe.
+W A skrypt rozpoznaje jedną listę i jeden produkt na podstawie treści stron (m.in. JSON-LD `Product` i `ItemList`). Sprawdza do sześciu kandydatów z istniejących linków strony wejściowej, w tej samej domenie. B i C korzystają z wyboru A. `--extra-url` / `EXTRA` zastępuje automatyczny wybór podanymi adresami. Brak rozpoznania oznacza brak podstaw do oceny oczekiwanego zdarzenia.
 
-Skrypt nie wysyła formularzy i klika tylko przyciski banera zgód. Gdy odmowa wymaga dwóch kliknięć, zapisuje ten fakt w raporcie i uznaje decyzję dopiero przy zapisie ustawień. Pomija odmowę, jeżeli panel ma włączone opcjonalne przełączniki.
+W C, po akceptacji, rozpoznany sklep przechodzi jeden raz ścieżkę: lista → klik w rozpoznany produkt → karta produktu → dodanie do koszyka → koszyk → pierwsza karta checkoutu. Skrypt zatrzymuje się na niej albo wcześniej, gdy brakuje jednoznacznego przycisku, pojawia się wymóg wariantu, logowania lub inna blokada. Używa wyłącznie linku do rozpoznanego produktu i dokładnych dozwolonych etykiet w `shop.py`. Nie wypełnia pól, nie loguje się, nie rejestruje, nie wybiera płatności, nie składa zamówienia i nie klika „Kup teraz” ani „Zamawiam i płacę”.
+
+Poza tą ścieżką interakcje ograniczają się do przewijania i banera zgód. Gdy odmowa wymaga dwóch kliknięć, zapisuje ten fakt w raporcie i uznaje decyzję dopiero przy zapisie ustawień. Pomija odmowę, jeżeli panel ma włączone opcjonalne przełączniki.
 
 ## Dowody (`screenshots/`)
 
@@ -79,7 +81,7 @@ Plansze są renderowane z przechwyconego ruchu, a nie zrzucane z DevTools — dz
 
 - `report.json` — automatyczny wynik analizy i dane tabel.
 - `report.html` — raport do otwarcia w przeglądarce, wygenerowany z JSON-a przez Jinja2.
-- `findings.json` — ocena audytora według schematu w lokalnym `CLAUDE.md`. Opcjonalna, wyświetlana pod wynikiem z najpoważniejszymi znaleziskami na początku.
+- `findings.json` — ocena audytora. Opcjonalna, wyświetlana pod wynikiem z najpoważniejszymi znaleziskami na początku.
 - `screenshots/` — plansze wyświetlane w raporcie.
 - `raw/` — dane źródłowe z przebiegów, w tym niezamaskowane dane.
 

@@ -1,4 +1,4 @@
-"""Pasywny audyt wdrożenia analityki i prywatności na stronie WWW.
+"""Audyt wdrożenia analityki i prywatności na stronie WWW.
 
 Uruchomienie:
     uv run audit.py <url> --slug <firma> [--mask "Jan Kowalski" --mask jan@example.com]
@@ -30,7 +30,7 @@ from playwright.sync_api import sync_playwright
 
 from evidence import render_evidence
 from report import render_report
-from shop import LINKS_JS, PAGE_KIND_JS, link_candidates, same_origin
+from shop import LINKS_JS, PAGE_KIND_JS, UNSAFE_ACTION_URL, find_action, find_product_link, link_candidates, page_stage, same_origin
 
 ROOT = Path(__file__).parent
 REPORTS = ROOT / "reports"
@@ -397,6 +397,26 @@ def run_pass(browser, url: str, mode: str, out: Path, mask_texts: list[str], ext
 
 
 def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase):
+    unloaded = []
+    if mode == "C" and res["selection"]["product"]:
+        # Lokalny zrzut przy opuszczaniu dokumentu; select_item może zniknąć przy nawigacji.
+        marker = "__web_audit_pagehide__"
+        def on_console(message):
+            if message.text.startswith(marker):
+                try:
+                    record = json.loads(message.text[len(marker):])
+                    if isinstance(record, dict):
+                        unloaded.append(record)
+                except ValueError:
+                    pass
+        page.on("console", on_console)
+        page.add_init_script(f"""(() => {{
+          if (window !== window.top) return;
+          const emit = console.debug.bind(console);
+          const snapshot = kind => {{ try {{ emit('{marker}' + JSON.stringify({{kind, url: location.href, layer: ({DATALAYER_JS})()}})); }} catch (_) {{}} }};
+          window.addEventListener('click', () => snapshot('click'));
+          window.addEventListener('pagehide', () => snapshot('pagehide'));
+        }})()""")
     page.goto(url, wait_until="load", timeout=60_000)
     wait_idle(page, 8)
     res["final_url"] = page.url
@@ -433,6 +453,12 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
     res["globals"] = safe_eval(page, GLOBALS_JS) or {}
     if mode == "A":
         res["privacy"] = check_privacy(page, context, mask_texts)
+    selection = res["selection"]
+    shopping = mode == "C" and res["click"] and selection["product"] and selection["list"]
+    if shopping and not all(same_origin(selection[k], res["final_url"]) for k in ("list", "product")):
+        shopping = False
+    if shopping:
+        candidates = [extra for extra in candidates if extra not in selection.values()]
     # Tylko A rozpoznaje typy stron; B i C dostają wybrane adresy lub jawne EXTRA.
     for extra in candidates:
         if mode == "A" and not extra_urls and all(res["selection"].values()):
@@ -440,6 +466,13 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
         kind = visit_page(page, res, extra, res["final_url"] if mode == "A" and not extra_urls else None)
         if mode == "A" and kind in ("list", "product") and not res["selection"][kind]:
             res["selection"][kind] = page.url
+    if mode == "C":
+        if shopping:
+            res["journey"] = shopping_path(page, res, unloaded)
+        elif selection["product"]:
+            res["journey"] = {"status": "zatrzymana", "steps": [], "reason": "Nie rozpoznano listy i produktu w tej samej domenie lub brak akceptacji"}
+        else:
+            res["journey"] = {"status": "nie dotyczy", "steps": [], "reason": "Nie rozpoznano strony produktu"}
     res["storage"] = safe_eval(page, STORAGE_JS) or {}
 
 
@@ -477,6 +510,101 @@ def visit_page(page, res, url: str, origin: str | None = None) -> str:
     finally:
         if origin:
             page.unroute("**/*", navigation_guard)
+
+
+
+def record_shop_action(page, res, unloaded, locator, event: str) -> dict:
+    start = len(res["requests"])
+    source_url = page.url
+    before = safe_eval(page, DATALAYER_JS)
+    unloaded.clear()
+    locator.click(timeout=5000)
+    wait_idle(page, 4)
+    if event == "select_item":
+        scroll_and_settle(page)
+    current = safe_eval(page, DATALAYER_JS)
+    navigated = page.url != source_url or any(record.get("kind") == "pagehide" for record in unloaded)
+    if navigated:
+        previous = next((record.get("layer") for record in reversed(unloaded) if record.get("url") == source_url), None)
+        delta = previous[len(before):] if isinstance(previous, list) and isinstance(before, list) else []
+        layer = delta + (current if isinstance(current, list) else [])
+        complete = isinstance(previous, list) and isinstance(current, list)
+    else:
+        layer = current[len(before):] if isinstance(current, list) and isinstance(before, list) else current
+        complete = isinstance(layer, list)
+    kind = safe_eval(page, PAGE_KIND_JS) or "unknown"
+    stage = page_stage(page)
+    entry = {"url": page.url, "source_url": source_url, "page_type": stage if stage in ("cart", "checkout") else kind,
+             "step": event, "request_start": start, "request_end": len(res["requests"]),
+             "datalayer": layer, "data_layer_complete": complete}
+    res["datalayer"].append(entry)
+    return entry
+
+
+def shopping_path(page, res, unloaded) -> dict:
+    """Jedna ścieżka po akceptacji. Każdy następny klik wymaga potwierdzenia poprzedniego kroku."""
+    journey = {"status": "zatrzymana", "steps": [], "reason": ""}
+    selection = res["selection"]
+    origin = res["final_url"]
+
+    def stop(reason):
+        journey["reason"] = reason
+        return journey
+
+    def done(event):
+        journey["steps"].append({"event": event, "url": page.url})
+
+    def guard(route):
+        request = route.request
+        if request.is_navigation_request() and request.frame == page.main_frame and (not same_origin(request.url, origin) or UNSAFE_ACTION_URL.search(urlsplit(request.url).path)):
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route("**/*", guard)
+    try:
+        if page.url != selection["list"] and visit_page(page, res, selection["list"], origin) != "list":
+            return stop("Nie udało się potwierdzić strony listy")
+        if safe_eval(page, PAGE_KIND_JS) != "list":
+            return stop("Nie potwierdzono strony listy")
+        done("view_item_list")
+        product = find_product_link(page, selection["product"], origin)
+        if not product:
+            return stop("Brak jednoznacznego linku do wybranego produktu na liście")
+        record_shop_action(page, res, unloaded, product, "select_item")
+        if not same_origin(page.url, origin) or safe_eval(page, PAGE_KIND_JS) != "product":
+            return stop("Kliknięcie produktu nie doprowadziło do rozpoznanej karty produktu")
+        done("select_item")
+        done("view_item")
+        add = find_action(page, "add_to_cart", origin)
+        if not add:
+            return stop("Brak jednoznacznego aktywnego przycisku dodawania; możliwy wymóg wariantu")
+        record_shop_action(page, res, unloaded, add, "add_to_cart")
+        if not same_origin(page.url, origin) or page_stage(page) in ("login", "empty_cart", "checkout"):
+            return stop("Dodawanie do koszyka wymaga dodatkowego kroku lub nie zostało potwierdzone")
+        cart = find_action(page, "view_cart", origin)
+        if page_stage(page) != "cart" or (cart and not find_action(page, "begin_checkout", origin)):
+            if not cart:
+                return stop("Brak jednoznacznego przejścia do koszyka po dodaniu produktu")
+            record_shop_action(page, res, unloaded, cart, "view_cart")
+        if not same_origin(page.url, origin) or page_stage(page) != "cart":
+            return stop("Nie potwierdzono koszyka z produktem")
+        checkout = find_action(page, "begin_checkout", origin)
+        if not checkout:
+            done("view_cart")
+            return stop("Brak aktywnego przejścia do pierwszego kroku checkoutu; dodanie produktu niepotwierdzone")
+        done("add_to_cart")
+        done("view_cart")
+        record_shop_action(page, res, unloaded, checkout, "begin_checkout")
+        if not same_origin(page.url, origin) or page_stage(page) != "checkout":
+            return stop("Nie potwierdzono pierwszego kroku checkoutu (np. logowanie lub blokada)")
+        done("begin_checkout")
+        journey["status"] = "ukończona do checkoutu"
+        return journey
+    except Exception as e:
+        return stop(f"Przerwano bez dalszych kliknięć: {type(e).__name__}")
+    finally:
+        page.unroute("**/*", guard)
 
 
 # Linki, których nie otwieramy nawet GET-em: mogą zmienić stan albo zużyć jednorazowy link.
@@ -1124,7 +1252,7 @@ def default_slug(url: str) -> str:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Pasywny audyt analityki i prywatności strony WWW")
+    ap = argparse.ArgumentParser(description="Audyt analityki i prywatności strony WWW z ograniczoną ścieżką koszyka")
     ap.add_argument("url", nargs="?", help="adres strony (przy rebuildzie odczytywany z raw/, jeśli pominięty)")
     ap.add_argument("--slug", help="nazwa w ścieżce raportu; domyślnie domena z adresu")
     ap.add_argument("--mask", action="append", default=[], help="tekst do zamaskowania (imię, e-mail); można powtarzać")
