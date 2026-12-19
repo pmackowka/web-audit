@@ -1,7 +1,5 @@
 .DS_Store
 *.log
-node_modules/
-*.html
-audit-analytics/reports/*/raw/
-audit-analytics/.venv/
+reports/
+.venv/
 __pycache__/
