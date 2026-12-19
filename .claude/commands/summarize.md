@@ -24,7 +24,7 @@ Tabela z kolumnami: Plik | Typ zmiany | Opis
 Typ zmiany to jedno słowo: `dodano` / `zmieniono` / `usunięto`.
 
 ### Użyte narzędzia Claude Code
-Wypunktowana lista narzędzi i funkcji Claude Code, które pojawiły się w tej sesji (np. Bash, Edit, Read, Write, MCP Playwright, hooki, komendy slash, agenci). Przy każdym — jedno zdanie co konkretnie zrobiono.
+Wypunktowana lista narzędzi i funkcji Claude Code, które pojawiły się w tej sesji (np. Bash, Edit, Read, Write, Playwright, hooki, komendy slash, agenci). Przy każdym — jedno zdanie co konkretnie zrobiono.
 
 ### Czego się nauczyłem
 Wypunktowana lista wniosków i nowych koncepcji z tej sesji. Skup się na tym, co było nieoczywiste lub zaskakujące — nie przepisuj dokumentacji. Jeśli coś nie zadziałało i zostało naprawione, wpisz też przyczynę błędu.

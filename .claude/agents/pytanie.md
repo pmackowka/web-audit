@@ -27,5 +27,5 @@ Odpowiadasz na pytania edukacyjne dotyczące:
 ## Kontekst projektu
 
 Projekt: `~/Documents/dev/web-audit`
-Cel: nauka Claude Code przez audyty SEO strony ntfy.pl
+Cel: nauka Claude Code przez pasywne audyty analityki i prywatności
 Pliki konfiguracyjne: `.claude/settings.json`, `.claude/agents/`, `.claude/skills/`
