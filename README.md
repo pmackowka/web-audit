@@ -36,7 +36,7 @@ Bezpośrednie uruchomienie skryptu pozwala podać opcje maskowania `--mask "Jan 
 uv run audit.py https://example.com --slug example --mask "Jan Kowalski"
 ```
 
-W Claude Code: `/analytics-audit <url> <firma>` — uruchamia skrypt i uzupełnia raport wg [`CLAUDE.md`](CLAUDE.md).
+W Claude Code: `/analytics-audit <url> <firma>` — uruchamia skrypt i uzupełnia raport wg lokalnego `CLAUDE.md` (poza repozytorium).
 
 ## Co sprawdza
 
@@ -79,7 +79,7 @@ Plansze są renderowane z przechwyconego ruchu, a nie zrzucane z DevTools — dz
 
 - `report.json` — automatyczny wynik analizy i dane tabel.
 - `report.html` — raport do otwarcia w przeglądarce, wygenerowany z JSON-a przez Jinja2.
-- `findings.json` — ocena audytora według schematu w `CLAUDE.md`. Opcjonalna, wyświetlana pod wynikiem z najpoważniejszymi znaleziskami na początku.
+- `findings.json` — ocena audytora według schematu w lokalnym `CLAUDE.md`. Opcjonalna, wyświetlana pod wynikiem z najpoważniejszymi znaleziskami na początku.
 - `screenshots/` — plansze wyświetlane w raporcie.
 - `raw/` — dane źródłowe z przebiegów, w tym niezamaskowane dane.
 
