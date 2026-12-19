@@ -8,7 +8,7 @@ Jedna komenda: audyt strony, raport `reports/<data>-<domena>/report.html` i otwa
 
 Pasywny audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent Mode v2, zgody, ciasteczka, odbiorcy danych, wycieki tokenów i danych osobowych.
 
-## Uruchomienie
+## Uruchomienie audytu
 
 ```bash
 make setup                                          # raz: środowisko i przeglądarka
