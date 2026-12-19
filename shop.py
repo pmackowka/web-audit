@@ -21,7 +21,17 @@ PAGE_KIND_JS = """() => {
   const productList = lists.some(node => Array.isArray(node.itemListElement) && node.itemListElement.some(item => types(item?.item?.['@type'] || item?.['@type']).includes('Product')));
   if (productList || products.length > 1 || productCards.length > 1) return 'list';
   if (productCards.length === 1 && Array.from(document.querySelectorAll('button')).some(button => /^(dodaj do koszyka|add to cart)$/i.test(button.innerText.trim()))) return 'product';
-  return 'unknown';
+  // Jawna deklaracja typu w warstwie danych, niezależna od wystąpienia zdarzenia.
+  const declared = new Set();
+  for (const push of Array.isArray(window.dataLayer) ? window.dataLayer : []) {
+    if (!push || typeof push !== 'object') continue;
+    for (const [key, value] of Object.entries(push)) {
+      if (!/^(page_?type|content_?group)$/i.test(key) || typeof value !== 'string') continue;
+      if (/^(product|productpage|product_page)$/i.test(value)) declared.add('product');
+      if (/^(list|listingpage|listing_page|categorypage|category_page)$/i.test(value)) declared.add('list');
+    }
+  }
+  return declared.size === 1 ? [...declared][0] : 'unknown';
 }"""
 
 LINKS_JS = """() => Array.from(document.querySelectorAll('a[href]')).map(a => ({

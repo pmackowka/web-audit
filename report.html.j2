@@ -127,7 +127,7 @@
   {% endif %}
 
   <h2>Przebiegi</h2>
-  <p class="small">Audyt pasywny. Trzy wczytania strony w świeżym kontekście Chromium (pl-PL, 1440×900): A bez interakcji, B po odrzuceniu, C po akceptacji. Tokeny i dane osobowe są maskowane.</p>
+  <p class="small">Trzy przebiegi w świeżym kontekście Chromium (pl-PL, 1440×900): A przed decyzją, B po odrzuceniu, C po akceptacji (w sklepie do pierwszego kroku checkoutu). Tokeny i dane osobowe są maskowane.</p>
   {{ table(r.passes) }}
   {% if r.skipped %}<p class="small">Pominięte przebiegi: {{ r.skipped | join(', ') }} — brak potwierdzonej decyzji w banerze zgód.</p>{% endif %}
 
@@ -175,15 +175,22 @@
   </ul>
   {{ table(r.privacy.checked) }}
 
-  <h2>E-commerce — zgodność z wytycznymi Google</h2>
-  <p class="small">Pushe <code>ecommerce</code> porównane z <a href="https://developers.google.com/analytics/devguides/collection/ga4/reference/events">referencją zdarzeń GA4</a> i <a href="https://developers.google.com/analytics/devguides/collection/ga4/ecommerce?client_type=gtm">wdrożeniem przez GTM</a>. Audyt pasywny obejmuje zdarzenia odpalane bez interakcji, np. <code>view_item_list</code>, <code>view_item</code>, <code>view_promotion</code>.</p>
-  <p>Przebieg {{ r.ecommerce.mode }}. Strony: {{ r.ecommerce.pages | join(', ') }}.</p>
-  {% if r.ecommerce.events %}
-  <p>Zdarzenia e-commerce w dataLayer: {{ r.ecommerce.events }}.</p>
-  {{ table(r.ecommerce.checks) }}
-  {% else %}
-  <p>Nie wykryto zdarzeń e-commerce w dataLayer. W sklepie uwzględnij adresy kategorii i produktu (<code>--extra-url</code>).</p>
+  <h2>Warstwa danych i zdarzenia</h2>
+  <p class="small">Przebieg {{ r.data_layer.mode }}. Punkt odniesienia: <a href="https://developers.google.com/analytics/devguides/collection/ga4/reference/events">publiczna referencja zdarzeń GA4</a>. Nie mamy tracking planu firmy. Brak zdarzenia oznacza brak w obserwowanym ruchu, bez oceny wymagań firmy.</p>
+  <p>Lista: {{ r.data_layer.selection.list }}<br>Produkt: {{ r.data_layer.selection.product }}</p>
+  <h3>Ścieżka zakupowa — {{ r.data_layer.journey.status }}</h3>
+  {% if r.data_layer.journey.reason %}<p>{{ r.data_layer.journey.reason }}</p>{% endif %}
+  {% if r.data_layer.journey.steps.rows %}<details><summary>Potwierdzone kroki</summary>{{ table(r.data_layer.journey.steps) }}</details>{% endif %}
+  {% if r.data_layer.pages.rows %}<details><summary>Zaobserwowane strony i typy</summary>{{ table(r.data_layer.pages) }}</details>{% endif %}
+  <h3>Macierz zdarzeń</h3>
+  <p class="small">Powtórzenia dataLayer i duplikaty GA4 oznaczają tę samą treść zdarzenia w obrębie zarejestrowanej odsłony; w GA4 również ten sam identyfikator pomiaru. Wiersze bez potwierdzonego kroku są niesprawdzone.</p>
+  {{ table(r.data_layer.matrix) }}
+  {% if r.data_layer.parameters.rows %}
+  <h3>Parametry zdarzeń</h3>
+  <p class="small">Liczby dotyczą wystąpień parametru w zdarzeniach lub pozycjach produktów, zagregowanych po stronach. Porównanie dotyczy par na tych samych stronach; nierozpoznane pary pozostają nieustalone. Format żądań collect odczytujemy heurystycznie.</p>
+  {{ table(r.data_layer.parameters) }}
   {% endif %}
+  {% if r.data_layer.custom.rows %}<details><summary>Pozostałe zdarzenia, w tym własne ({{ r.data_layer.custom.rows|length }})</summary>{{ table(r.data_layer.custom) }}</details>{% endif %}
 
   <details><summary>Dowody ({{ r.evidence|length }} plansz)</summary>
   <p class="small">Plansze z przechwyconego ruchu (HAR) pokazują adres strony, czas wysłania, numer wpisu w HAR i parametry żądania z podświetlonymi danymi.</p>

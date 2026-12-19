@@ -29,6 +29,7 @@ from playwright.sync_api import TimeoutError as PWTimeout
 from playwright.sync_api import sync_playwright
 
 from evidence import render_evidence
+from data_layer import ECOM_EVENTS, VALUE_EVENTS, UA_KEYS, NUMERIC, build_data_layer, is_num
 from report import render_report
 from shop import LINKS_JS, PAGE_KIND_JS, UNSAFE_ACTION_URL, find_action, find_product_link, link_candidates, page_stage, same_origin
 
@@ -439,7 +440,7 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
 
     page_type = safe_eval(page, PAGE_KIND_JS) or "unknown"
     record_page(page, res, 0, page_type if page_type != "unknown" else "home")
-    if mode == "A" and page_type in ("list", "product"):
+    if mode == "A" and not extra_urls and page_type in ("list", "product"):
         res["selection"][page_type] = page.url
     candidates = extra_urls
     if mode == "A" and not extra_urls:
@@ -483,7 +484,7 @@ def scroll_and_settle(page):
 
 
 def record_page(page, res, start: int, kind: str) -> None:
-    res["datalayer"].append({"url": page.url, "page_type": kind, "request_start": start,
+    res["datalayer"].append({"url": page.url, "page_type": kind, "visit": len(res["datalayer"]), "request_start": start,
                              "request_end": len(res["requests"]), "datalayer": safe_eval(page, DATALAYER_JS)})
 
 
@@ -517,25 +518,29 @@ def record_shop_action(page, res, unloaded, locator, event: str) -> dict:
     start = len(res["requests"])
     source_url = page.url
     before = safe_eval(page, DATALAYER_JS)
+    before_document = safe_eval(page, "() => performance.timeOrigin")
+    source_visit = res["datalayer"][-1].get("visit", len(res["datalayer"]) - 1)
     unloaded.clear()
     locator.click(timeout=5000)
     wait_idle(page, 4)
     if event == "select_item":
         scroll_and_settle(page)
     current = safe_eval(page, DATALAYER_JS)
-    navigated = page.url != source_url or any(record.get("kind") == "pagehide" for record in unloaded)
+    after_document = safe_eval(page, "() => performance.timeOrigin")
+    navigated = (before_document != after_document or any(record.get("kind") == "pagehide" for record in unloaded))
     if navigated:
         previous = next((record.get("layer") for record in reversed(unloaded) if record.get("url") == source_url), None)
         delta = previous[len(before):] if isinstance(previous, list) and isinstance(before, list) else []
         layer = delta + (current if isinstance(current, list) else [])
         complete = isinstance(previous, list) and isinstance(current, list)
     else:
-        layer = current[len(before):] if isinstance(current, list) and isinstance(before, list) else current
+        layer = current[len(before):] if isinstance(current, list) and isinstance(before, list) and len(current) >= len(before) else current
         complete = isinstance(layer, list)
     kind = safe_eval(page, PAGE_KIND_JS) or "unknown"
     stage = page_stage(page)
     entry = {"url": page.url, "source_url": source_url, "page_type": stage if stage in ("cart", "checkout") else kind,
-             "step": event, "request_start": start, "request_end": len(res["requests"]),
+             "step": event, "visit": len(res["datalayer"]) if navigated or page.url != source_url else source_visit,
+             "source_visit": source_visit, "request_start": start, "request_end": len(res["requests"]),
              "datalayer": layer, "data_layer_complete": complete}
     res["datalayer"].append(entry)
     return entry
@@ -739,22 +744,6 @@ def select_evidence(passes: dict, out: Path) -> list[dict]:
             it["title"] = f"{it['tool']} — ping bez storage, zgodny z trybem advanced"
         it["file"] = f"E{n:02d}-{it['mode']}-{re.sub(r'[^a-z0-9]+', '-', it['tool'].lower()).strip('-')}.png"
     return items
-
-
-# Zdarzenia e-commerce GA4 i reguły wg dokumentacji Google:
-# https://developers.google.com/analytics/devguides/collection/ga4/reference/events
-# https://developers.google.com/analytics/devguides/collection/ga4/ecommerce?client_type=gtm
-ECOM_EVENTS = {"view_item_list", "select_item", "view_item", "add_to_wishlist", "add_to_cart", "remove_from_cart",
-               "view_cart", "begin_checkout", "add_shipping_info", "add_payment_info", "purchase", "refund",
-               "view_promotion", "select_promotion"}
-# value „Required*” w referencji zdarzeń (sprawdzone dla każdego); refund: items „No*” (zwrot całego zamówienia).
-VALUE_EVENTS = ECOM_EVENTS - {"view_item_list", "select_item", "view_promotion", "select_promotion"}
-UA_KEYS = {"impressions", "detail", "add", "remove", "checkout", "purchase", "promoView", "promoClick", "click", "currencyCode"}
-NUMERIC = ("price", "discount", "quantity", "index")
-
-
-def is_num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
 def validate_ecommerce(pages: list[dict], ga4: list[dict]) -> tuple[list[list], Counter]:
@@ -1160,14 +1149,18 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
         "datadog_replay": any("/api/v2/replay" in r["url"] for _, r in all_urls),
     }
 
-    # E-commerce: walidujemy przebieg z największą szansą na odpalone tagi (C po akceptacji, inaczej A)
-    em = "C" if "C" in passes else "A"
-    ec_rows, ec_seen = validate_ecommerce(passes[em]["datalayer"], passes[em]["ga4"])
-    v["ecommerce"] = {
-        "mode": em,
-        "pages": [mask(pg["url"]) for pg in passes[em]["datalayer"]],
-        "events": mask(", ".join(f"{event} ×{count}" for event, count in ec_seen.items())),
-        "checks": table(["Strona", "Zdarzenie", "Problem", "Waga"], ec_rows),
+    # Warstwa danych: obserwacje jednej sesji z akceptacją, albo A przy braku C.
+    layer = build_data_layer(passes)
+    journey = layer["journey"]
+    v["data_layer"] = {
+        "mode": layer["mode"],
+        "selection": {k: mask(value) if value else "nieustalone" for k, value in layer["selection"].items()},
+        "journey": {"status": journey["status"], "reason": mask(journey.get("reason", "")),
+                    "steps": table(["Krok", "Adres"], [[step["event"], step["url"]] for step in journey.get("steps", [])])},
+        "pages": table(["Typ", "Adres"], layer["pages"]),
+        "matrix": table(["Typ strony", "Zdarzenie", "Obserwacja", "dataLayer", "GA4", "Powtórzenia DL", "Duplikaty GA4"], layer["matrix"]),
+        "parameters": table(["Zdarzenie", "Parametr", "Referencja", "dataLayer", "GA4", "Rozjazd DL ↔ GA4", "Waga"], layer["parameters"]),
+        "custom": table(["Zdarzenie", "dataLayer", "GA4"], layer["custom"]),
     }
 
     # Wycieki

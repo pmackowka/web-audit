@@ -1,6 +1,6 @@
 ---
 name: analytics-audit
-description: Audyt analityki i prywatności strony (GA4, GTM, Consent Mode v2, ciasteczka, wycieki danych, e-commerce dataLayer). Uruchamia audit.py i przygotowuje ocenę audytora w findings.json oraz raport HTML. Użyj, gdy użytkownik wpisze /analytics-audit <url> [firma].
+description: Audyt analityki i prywatności strony (GA4, GTM, Consent Mode v2, ciasteczka, wycieki danych, dataLayer, macierz zdarzeń i parametry GA4). Uruchamia audit.py i przygotowuje ocenę audytora w findings.json oraz raport HTML. Użyj, gdy użytkownik wpisze /analytics-audit <url> [firma].
 argument-hint: <url> [firma] [url-kategorii url-produktu…]
 disable-model-invocation: true
 ---

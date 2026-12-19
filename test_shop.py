@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
-from audit import run_pass
+from audit import ga4_hits, run_pass
+from data_layer import build_data_layer
 
 
 @contextmanager
@@ -58,7 +59,7 @@ class ShopSelection(unittest.TestCase):
         pages = {
             "index.html": banner + '<nav><a href="/category.html">Kategoria</a></nav><a href="/product.html">Produkt 10 PLN</a>',
             "category.html": '<script type="application/ld+json">{"@type":"ItemList","itemListElement":[{"item":{"@type":"Product"}}]}</script><a href="/product.html" onclick="window.dataLayer.push({event:\'select_item\'})">Produkt</a><script>window.dataLayer=[{event:"view_item_list"}]</script>',
-            "product.html": '<script type="application/ld+json">{"@type":"Product","name":"Produkt"}</script><script>window.dataLayer=[{event:"view_item"}]</script><a href="/cart.html" onclick="window.dataLayer.push({event:\'add_to_cart\'})">Dodaj do koszyka</a><a href="/danger.html">Kup teraz</a>',
+            "product.html": '<script type="application/ld+json">{"@type":"Product","name":"Produkt"}</script><script>window.dataLayer=[{event:"view_item"}];fetch("/g/collect?en=view_item&tid=G-LOCAL&dl="+encodeURIComponent(location.href))</script><a href="/cart.html" onclick="window.dataLayer.push({event:\'add_to_cart\'})">Dodaj do koszyka</a><a href="/danger.html">Kup teraz</a>',
             "cart.html": '<h1>Koszyk</h1><p>Produkt</p><a href="/checkout.html">Przejdź do kasy</a><script>window.dataLayer=[{event:"view_cart"}]</script>',
             "checkout.html": '<h1>Adres dostawy</h1><form action="/danger.html"><input name="email"><button>Zamawiam i płacę</button></form><a href="/danger.html">Kup teraz</a><script>window.dataLayer=[{event:"begin_checkout"}]</script>',
             "about.html": banner + '<h1>O nas</h1><a href="/danger.html">Kup teraz</a>',
@@ -75,6 +76,10 @@ class ShopSelection(unittest.TestCase):
                 self.assertEqual(res["datalayer"][-1]["step"], "begin_checkout")
                 select = next(entry for entry in res["datalayer"] if entry.get("step") == "select_item")
                 self.assertEqual({event.get("event") for event in select["datalayer"] if isinstance(event, dict)}, {"select_item", "view_item"})
+                res["ga4"] = ga4_hits(res["requests"])
+                matrix = build_data_layer({"A": {"selection": selection}, "C": res})["matrix"]
+                self.assertTrue(any(row[:3] == ["produkt", "view_item", "wysłane do GA4"] for row in matrix))
+                self.assertTrue(any(row[:3] == ["lista", "select_item", "dataLayer, brak przypisanego żądania"] for row in matrix))
                 non_shop = run_pass(browser, origin + "/about.html", "C", Path(tmp), [], [])
                 self.assertEqual(non_shop["journey"]["status"], "nie dotyczy")
                 self.assertFalse(any("danger.html" in req["url"] for req in non_shop["requests"]))
