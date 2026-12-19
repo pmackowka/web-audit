@@ -260,6 +260,16 @@ class BrowserSafety(unittest.TestCase):
                  "B": pas([req(ga.format("G100"), "po")])}  # ping bez ciasteczek po odmowie — bez kary
         score, detail = privacy_score(dirty)
         self.assertEqual((score, detail), (72, "przed zgodą −20, Consent Mode −8"))  # granted przed zgodą (5) + brak default (3)
+    def test_privacy_score_cookieless_pings_and_two_step_reject(self):
+        def pas(urls, reject):
+            reqs = [{"t": 1, "phase": "przed", "host": "x", "url": u, "post_body": None, "referer": None} for u in urls]
+            return {"requests": reqs, "ga4": ga4_hits(reqs), "leaks": [], "datalayer": [], "buttons": {"reject": reject}}
+        urls = ["https://region1.google-analytics.com/g/collect?v=2&tid=G-T&gcs=G100",
+                "https://shop.pl/gs/pagead/conversion/1/?gcs=G100"]
+        self.assertEqual(privacy_score({"A": pas(urls, None)})[0], 100)
+        self.assertEqual(privacy_score({"A": pas(urls, "Dostosuj → Zapisz (odmowa, 2 kliknięcia)")}),
+                         (90, "brak „odrzuć” na 1. warstwie −10"))
+
 
 if __name__ == "__main__":
     unittest.main()
