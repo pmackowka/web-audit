@@ -5,8 +5,25 @@ Pasywny audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent 
 ## Uruchomienie
 
 ```bash
-uv sync && uv run playwright install chromium   # raz
-uv run audit.py https://example.com --slug example [--extra-url https://example.com/kategoria --extra-url https://example.com/produkt] [--mask "Jan Kowalski"] [--headed]
+make setup
+make audit URL=https://example.com SLUG=example
+make open-report SLUG=example
+```
+
+Pozostałe skróty:
+
+```bash
+make help
+make test
+make audit-open URL=https://example.com SLUG=example
+make audit URL=https://example.com SLUG=example EXTRA="https://example.com/kategoria https://example.com/produkt"
+make rebuild SLUG=example
+```
+
+Bezpośrednie uruchomienie skryptu pozwala podać opcje maskowania `--mask "Jan Kowalski"` i `--headed`:
+
+```bash
+uv run audit.py https://example.com --slug example --mask "Jan Kowalski"
 ```
 
 W Claude Code: `/analytics-audit <url> <firma>` — uruchamia skrypt i uzupełnia raport wg [`CLAUDE.md`](CLAUDE.md).
@@ -54,4 +71,4 @@ Plansze są renderowane z przechwyconego ruchu, a nie zrzucane z DevTools — dz
 - `screenshots/` — plansze wyświetlane w raporcie.
 - `raw/` — dane źródłowe z przebiegów, w tym niezamaskowane dane.
 
-Po zmianie oceny audytora lub kodu analizy uruchom `uv run audit.py --slug example --rebuild`. Skrypt odbuduje raport z `raw/` najnowszego audytu o tym slugu bez wejścia na stronę. Zachowa `findings.json`.
+Po zmianie oceny audytora lub kodu analizy uruchom `make rebuild SLUG=example` (lub `uv run audit.py --slug example --rebuild`). Skrypt odbuduje raport z `raw/` najnowszego audytu o tym slugu bez wejścia na stronę. Zachowa `findings.json`.
