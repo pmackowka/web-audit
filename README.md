@@ -11,19 +11,20 @@ Pasywny audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent 
 ## Uruchomienie
 
 ```bash
-make setup
-make audit URL=https://example.com SLUG=example
-make open-report SLUG=example
+make setup                                          # raz: środowisko i przeglądarka
+make audit URL=https://example.com SLUG=example     # audyt i raport (SLUG = nazwa folderu, opcjonalny)
+make open-report SLUG=example                       # otwiera raport w Chrome
 ```
 
 Pozostałe skróty:
 
 ```bash
-make help
-make test
-make audit-open URL=https://example.com SLUG=example
-make audit URL=https://example.com SLUG=example EXTRA="https://example.com/kategoria https://example.com/produkt"
-make rebuild SLUG=example
+make help                                           # lista komend
+make test                                           # testy kodu, bez wchodzenia na strony
+make audit-open URL=https://example.com             # audyt i od razu raport w Chrome
+# audyt z dodatkowymi stronami sklepu (kategoria, produkt)
+make audit URL=https://example.com EXTRA="https://example.com/kategoria https://example.com/produkt"
+make rebuild SLUG=example                           # raport od nowa z zebranych danych, bez wchodzenia na stronę
 ```
 
 Bezpośrednie uruchomienie skryptu pozwala podać opcje maskowania `--mask "Jan Kowalski"` i `--headed`:
