@@ -46,3 +46,20 @@ class ReportRenderer(unittest.TestCase):
             path.unlink()
             render_report(out, make_masker([]))
             self.assertNotIn("Podsumowanie audytora", (out / "report.html").read_text(encoding="utf-8"))
+
+    def test_decision_relevant_recipients_and_cookies(self):
+        url = "https://shop.example/"
+        base = {"final_url": url, "click": None, "buttons": {"reject": None, "accept": None},
+                "requests": [], "ga4": [], "leaks": [], "globals": {}, "datalayer": [], "cookies": [], "storage": {}}
+        def req(host, kind, path):
+            return {"host": host, "url": f"https://{host}/{path}", "type": kind, "phase": "przed", "referer": url, "post_body": None}
+        def cookie(name):
+            return {"name": name, "domain": "shop.example", "expires": -1}
+        a = {**base, "requests": [req("static.example", "image", "logo.png"), req("pixel.example", "fetch", "event?cid=abc")],
+             "cookies": [cookie("_ga")]}
+        c = {**base, "cookies": [cookie("_ga"), cookie("_fbp")]}
+        report = build_report(url, "shop", "2026-01-01", {"A": a, "C": c}, [], [])
+        self.assertEqual([row[0] for row in report["recipients"]["rows"]], ["pixel.example"])
+        self.assertEqual(report["recipients"]["omitted"], 1)
+        self.assertEqual([row[0] for row in report["cookies"]["table"]["rows"]], ["_ga"])
+        self.assertEqual(report["cookies"]["accepted_only"]["rows"], [["Meta", 1]])

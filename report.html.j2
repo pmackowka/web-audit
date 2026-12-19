@@ -20,9 +20,9 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
     font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
+  main { max-width: 1160px; margin: 0 auto; padding: 32px 16px 64px; }
   h1 { font-size: 24px; margin: 0 0 4px; }
-  h2 { font-size: 18px; margin: 40px 0 12px; }
+  h2 { font-size: 18px; margin: 28px 0 10px; }
   .meta { color: var(--muted); margin: 0 0 12px; }
   .consent-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
   .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
@@ -34,7 +34,7 @@
   .bar.partial > span { background: var(--bad); }
   .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
   table { border-collapse: collapse; width: 100%; font-size: 14px; }
-  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { color: var(--muted); font-weight: 500; font-size: 13px; }
   tr:last-child td { border-bottom: none; }
   code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -51,6 +51,11 @@
   td, code, .meta, .finding, .summary { overflow-wrap: anywhere; }
   figure { margin: 12px 0; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
   figure img { display: block; width: 100%; height: auto; margin: 8px 0 0; }
+  details { margin: 10px 0; border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 10px 12px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details > :last-child { margin-bottom: 0; }
+  .evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; align-items: start; }
+  .evidence-grid figure { min-width: 0; margin: 0; }
   .small { color: var(--muted); font-size: 13px; }
 </style>
 </head>
@@ -112,12 +117,12 @@
     </article>
     {% endfor %}
     {% if review.ok %}
-    <h3>Co działa poprawnie</h3>
-    <ul>{% for item in review.ok %}<li>{{ mask(item) }}</li>{% endfor %}</ul>
+    <details><summary>Co działa poprawnie ({{ review.ok|length }})</summary>
+    <ul>{% for item in review.ok %}<li>{{ mask(item) }}</li>{% endfor %}</ul></details>
     {% endif %}
     {% if review.not_verified %}
-    <h3>Czego nie sprawdzono</h3>
-    <ul>{% for item in review.not_verified %}<li>{{ mask(item) }}</li>{% endfor %}</ul>
+    <details><summary>Czego nie sprawdzono ({{ review.not_verified|length }})</summary>
+    <ul>{% for item in review.not_verified %}<li>{{ mask(item) }}</li>{% endfor %}</ul></details>
     {% endif %}
   {% endif %}
 
@@ -128,18 +133,15 @@
 
   <h2>Zgody</h2>
   <p>CMP: {{ r.consent.cmp }} · IAB TCF (<code>__tcfapi</code>): {{ 'tak' if r.consent.tcf else 'nie' }}.</p>
-  <h3>Kontrole Consent Mode</h3>
-  {{ table(r.consent.checks) }}
-  <h3>Komendy <code>gtag('consent', …)</code> w dataLayer</h3>
-  {{ table(r.consent.commands) }}
-  <h3>Stan zgód tagu Google (google_tag_data.ics.entries)</h3>
-  <p class="small">Wewnętrzna, nieudokumentowana struktura. Odczytane jawne stany uzupełniają komendy dataLayer i ruch sieciowy.</p>
-  {{ table(r.consent.tag_state) }}
-  <h3>Parametry Consent Mode w żądaniach GA4</h3>
-  <p class="small">Faza oznacza moment przed lub po kliknięciu w baner.</p>
-  {{ table(r.consent.parameters) }}
-  <h3>Żądania narzędzi śledzących i monitorujących</h3>
-  {{ table(r.consent.tracking) }}
+  {% if r.consent.checks.rows %}<h3>Kontrole Consent Mode</h3>{{ table(r.consent.checks) }}{% endif %}
+  {% if r.consent.tracking.rows %}<h3>Ruch przed zgodą i po odmowie</h3>{{ table(r.consent.tracking) }}{% endif %}
+  {% if r.consent.commands.rows or r.consent.tag_state.rows or r.consent.parameters.rows %}
+  <details><summary>Szczegóły Consent Mode</summary>
+    {% if r.consent.commands.rows %}<h3>Komendy consent w dataLayer</h3>{{ table(r.consent.commands) }}{% endif %}
+    {% if r.consent.tag_state.rows %}<h3>Stan zgód tagu Google (ics.entries)</h3>{{ table(r.consent.tag_state) }}{% endif %}
+    {% if r.consent.parameters.rows %}<h3>Parametry gcs/gcd w żądaniach GA4</h3>{{ table(r.consent.parameters) }}{% endif %}
+  </details>
+  {% endif %}
 
   <h2>Tagi</h2>
   {{ table(r.tags.ids) }}
@@ -148,22 +150,23 @@
     <li><code>page_view</code> na identyfikator GA4 w przebiegu A: {{ r.tags.page_views }}.</li>
     <li>Server-side GTM / własny endpoint: {{ r.tags.sgtm }}.</li>
     {% if r.tags.datadog_replay %}<li>Datadog Session Replay: body żądań <code>/api/v2/replay</code> to blob multipart. Playwright go nie zapisuje, więc ocena dotyczy faktu wysyłki.</li>{% endif %}
-    <li>Globalne obiekty (A): {{ r.tags.globals }}.</li>
-    <li>Narzędzia wg żądań (wszystkie przebiegi): {{ r.tags.tools }}.</li>
   </ul>
 
   <h2>Wycieki danych do zewnętrznych hostów</h2>
   <p class="small">Szukane: token z URL, e-maile, telefony w URL żądania, nagłówku Referer i body.</p>
   {{ table(r.leaks) }}
 
-  <h2>Odbiorcy danych</h2>
+  <details><summary>Odbiorcy danych ({{ r.recipients.rows|length }} istotnych hostów)</summary>
   <p class="small">Hosty spoza domeny <code>{{ r.site_host }}</code>. Liczby oznaczają żądania w przebiegach A/B/C.</p>
   {{ table(r.recipients) }}
+  {% if r.recipients.omitted %}<p class="small">Pozostałe hosty: {{ r.recipients.omitted }} (bez wykrytych identyfikatorów, wycieku lub istotnej aktywności przed zgodą / po odmowie).</p>{% endif %}
+  </details>
 
-  <h2>Ciasteczka i storage</h2>
-  <p class="small">Narzędzie przypisane heurystycznie po nazwie ciasteczka.</p>
+  <details><summary>Ciasteczka i storage ({{ r.cookies.table.rows|length }} w A lub B)</summary>
+  <p class="small">Ciasteczka obecne na końcu przebiegu A lub B. Narzędzie przypisane heurystycznie po nazwie. Pełne dane cookies i storage są w raw/.</p>
   {{ table(r.cookies.table) }}
-  <p>Klucze localStorage: {{ r.cookies.local_storage }}.<br>Klucze sessionStorage: {{ r.cookies.session_storage }}.</p>
+  {% if r.cookies.accepted_only.rows %}<h3>Ciasteczka tylko po akceptacji</h3>{{ table(r.cookies.accepted_only) }}{% endif %}
+  </details>
 
   <h2>Polityka prywatności i administrator danych</h2>
   <ul>
@@ -182,14 +185,16 @@
   <p>Nie wykryto zdarzeń e-commerce w dataLayer. W sklepie uwzględnij adresy kategorii i produktu (<code>--extra-url</code>).</p>
   {% endif %}
 
-  <h2>Dowody</h2>
+  <details><summary>Dowody ({{ r.evidence|length }} plansz)</summary>
   <p class="small">Plansze z przechwyconego ruchu (HAR) pokazują adres strony, czas wysłania, numer wpisu w HAR i parametry żądania z podświetlonymi danymi.</p>
+  <div class="evidence-grid">
   {% for item in r.evidence %}
   <figure>
     <figcaption>{{ item.title }} · <code>{{ item.file }}</code></figcaption>
     <a href="{{ item.file }}"><img src="{{ item.file }}" alt="{{ item.title }}" loading="lazy"></a>
   </figure>
   {% endfor %}
+  </div></details>
 </main>
 </body>
 </html>

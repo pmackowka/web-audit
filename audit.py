@@ -559,12 +559,17 @@ def select_evidence(passes: dict, out: Path) -> list[dict]:
             tool, _, cat = classify(r["url"])
             if want and r["phase"] == want and cat in TRACKING - {"tag-manager"} and (m, tool) not in covered:
                 covered.add((m, tool))
-                items.append({"mode": m, "tool": tool, "kind": "consent", "req": r, "har": har_of[id(r)], "what": []})
+                storage = {"Google Analytics 4": "analytics_storage", "Google Ads": "ad_storage"}.get(tool)
+                denied = storage and _storage_denied(storage, dict(parse_qsl(urlsplit(r["url"]).query)).get("gcs"))
+                kind = "ping" if denied else "consent"
+                items.append({"mode": m, "tool": tool, "kind": kind, "req": r, "har": har_of[id(r)], "what": []})
     for n, it in enumerate(items, 1):
         labels = {"token": "token z URL", "JWT": "JWT", "e-mail": "e-mail", "telefon": "telefon"}
         found = sorted({labels[w.split(" ")[0]] for w in it["what"]})
         it["title"] = (f"{it['tool']} otrzymuje: {', '.join(found)}" if it["kind"] == "leak" else
                        f"{it['tool']} wysyła dane " + ("przed jakąkolwiek zgodą" if it["mode"] == "A" else "po odrzuceniu zgód"))
+        if it["kind"] == "ping":
+            it["title"] = f"{it['tool']} — ping bez storage, zgodny z trybem advanced"
         it["file"] = f"E{n:02d}-{it['mode']}-{re.sub(r'[^a-z0-9]+', '-', it['tool'].lower()).strip('-')}.png"
     return items
 
@@ -909,8 +914,8 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
         # Starsze raw/ z panelem ustawień zapisywało ścieżkę odmowy bez liczby kliknięć.
         if m == "B" and "→ zapis bez zgód" in click:
             click += " (odmowa, 2 kliknięcia)"
-        rows.append([m, click, p["buttons"]["reject"] or "—", p["buttons"]["accept"] or "—", len(p["requests"])])
-    v["passes"] = table(["Przebieg", "Kliknięto", "Przycisk „odrzuć”", "Przycisk „akceptuj”", "Żądania"], rows)
+        rows.append([m, click, len(p["requests"])])
+    v["passes"] = table(["Przebieg", "Decyzja", "Żądania"], rows)
     v["skipped"] = [m for m in "BC" if m not in passes]
 
     # Zgody
@@ -919,11 +924,11 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
                                 ("Didomi", "didomi")) if any(p["globals"].get(k) for p in passes.values())]
     cmp_found += [classify(r["url"])[0] for p in passes.values() for r in p["requests"] if classify(r["url"])[2] == "cmp"]
     tcf = any(p["globals"].get("tcf") for p in passes.values())
-    consent_cmds = []
+    consent_cmds = defaultdict(set)
     for m, p in passes.items():
         for e in (e for pg in p["datalayer"] for e in pg["datalayer"] or []):
             if isinstance(e, list) and e and e[0] == "consent":
-                consent_cmds.append([m, json.dumps(e, ensure_ascii=False)])
+                consent_cmds[json.dumps(e, ensure_ascii=False, sort_keys=True)].add(m)
     gcs_rows = []
     for m, p in passes.items():
         for ph in ("przed", "po"):
@@ -936,20 +941,25 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
         for ph in ("przed", "po"):
             cnt = Counter(classify(r["url"])[0] for r in p["requests"]
                           if r["phase"] == ph and classify(r["url"])[2] in TRACKING)
-            if cnt:
+            if cnt and (m, ph) in (("A", "przed"), ("B", "po")):
                 track_rows.append([m, ph, "; ".join(f"{t} ×{n}" for t, n in cnt.most_common())])
     cm, cm_rows = classify_consent(passes)
+    tag_states = defaultdict(list)
+    for m, p in passes.items():
+        for phase in ("before", "after"):
+            defaults = _tag_consent(p, phase, "default")
+            updates = _tag_consent(p, phase, "update")
+            for key in CONSENT_V2_KEYS:
+                if key in defaults or key in updates:
+                    tag_states[(key, defaults.get(key, "—"), updates.get(key, "—"))].append(f"{m} {'przed' if phase == 'before' else 'po'}")
     v["consent"] = {
         "cmp": ", ".join(sorted(set(filter(None, cmp_found)))) or "nie wykryto",
         "tcf": tcf,
         **cm,
         "checks": table(["Kontrola", "Wynik", "Waga"], cm_rows),
-        "commands": table(["Przebieg", "Komenda"], consent_cmds),
-        "tag_state": table(["Przebieg", "Moment", "Parametr", "Default", "Update"], [
-            [m, "przed" if phase == "before" else "po", key, defaults.get(key, "—"), updates.get(key, "—")]
-            for m, p in passes.items() for phase in ("before", "after")
-            for defaults, updates in [(_tag_consent(p, phase, "default"), _tag_consent(p, phase, "update"))]
-            for key in CONSENT_V2_KEYS if key in defaults or key in updates
+        "commands": table(["Przebiegi", "Komenda"], [[", ".join(sorted(modes)), cmd] for cmd, modes in consent_cmds.items()]),
+        "tag_state": table(["Przebiegi / moment", "Parametr", "Default", "Update"], [
+            [", ".join(where), key, default, update] for (key, default, update), where in tag_states.items()
         ]),
         "parameters": table(["Przebieg", "Faza", "gcs", "gcd", "Zdarzenia GA4"], gcs_rows),
         "tracking": table(["Przebieg", "Faza", "Narzędzie × żądania"], track_rows),
@@ -971,7 +981,6 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
         ids["GTM" if k.startswith("GTM-") else "GA4" if k.startswith("G-") else "Google tag"].add(k)
     gtm_loads = Counter(re.search(r"id=([\w-]+)", r["url"]).group(1) for m, r in all_urls
                         if m == "A" and re.search(r"(gtm|gtag/js)\.?j?s?\?id=", r["url"]) and re.search(r"id=([\w-]+)", r["url"]))
-    tools_seen = Counter(classify(r["url"])[0] for m, r in all_urls if classify(r["url"])[0])
     sgtm = sorted({r["host"] for m, r in all_urls if "/g/collect" in r["url"]
                    and not re.search(r"google-analytics\.com|analytics\.google\.com", r["host"])}
                   | {r["host"] for m, r in all_urls if re.search(r"/gtm\.js\?id=", r["url"]) and "googletagmanager.com" not in r["host"]})
@@ -982,8 +991,6 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
         "page_views": mask(", ".join(f"{t} ×{n}" for (t, _), n in pv.items())) or "brak",
         "sgtm": mask(", ".join(sgtm)) or "nie wykryto",
         "datadog_replay": any("/api/v2/replay" in r["url"] for _, r in all_urls),
-        "globals": mask(", ".join(k for k, val in g.items() if val is True)) or "brak",
-        "tools": mask("; ".join(f"{t} ×{n}" for t, n in tools_seen.most_common())) or "brak",
     }
 
     # E-commerce: walidujemy przebieg z największą szansą na odpalone tagi (C po akceptacji, inaczej A)
@@ -1006,7 +1013,7 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
     v["leaks"] = table(["Przebieg", "Faza", "t [s]", "Host", "Gdzie", "Co", "Dowód"], leak_rows)
 
     # Odbiorcy
-    rec = defaultdict(lambda: {"cnt": Counter(), "data": set()})
+    rec = defaultdict(lambda: {"cnt": Counter(), "data": set(), "active": False, "identifiers": False})
     for m, p in passes.items():
         leaks_by_host = defaultdict(set)
         for l in p["leaks"]:
@@ -1016,21 +1023,33 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
                 continue
             e = rec[r["host"]]
             e["cnt"][m] += 1
+            _, _, category = classify(r["url"])
+            if (m, r["phase"]) in (("A", "przed"), ("B", "po")) and (category in TRACKING or r.get("type") in {"xhr", "fetch", "ping", "beacon"}):
+                e["active"] = True
+            fields = dict(parse_qsl(urlsplit(r["url"]).query)) | dict(parse_qsl(r["post_body"] or ""))
+            if any(fields.get(k) for k in ("cid", "sid", "uid", "client_id", "user_id", "gclid", "fbp", "fbc")):
+                e["identifiers"] = True
+                e["data"].add("identyfikatory")
             if r["referer"] and site_host in r["referer"]:
                 e["data"].add("Referer ze stroną")
             if site_host in unquote(r["url"].split("?", 1)[-1] if "?" in r["url"] else "") or site_host in (r["post_body"] or ""):
                 e["data"].add("URL strony w parametrach/body")
-            if "/g/collect" in r["url"]:
+            if "/g/collect" in r["url"] and fields.keys() & {"cid", "sid"}:
                 e["data"].add("cid/sid (identyfikatory GA)")
             e["data"] |= {f"⚠ {x}" for x in leaks_by_host[r["host"]]}
     rec_rows = []
+    omitted = 0
     for host, e in sorted(rec.items(), key=lambda kv: -sum(kv[1]["cnt"].values())):
+        if not (e["active"] or e["identifiers"] or any(d.startswith("⚠") for d in e["data"])):
+            omitted += 1
+            continue
         tool, company, _ = classify("https://" + host + "/")
         if not tool:
             tool, company, _ = classify(next(r["url"] for p in passes.values() for r in p["requests"] if r["host"] == host))
         rec_rows.append([host, f"{company or '?'} / {tool or '?'}", *[e["cnt"].get(m, 0) if m in passes else "—" for m in "ABC"],
                          ", ".join(sorted(e["data"])) or "zasoby statyczne"])
     v["recipients"] = table(["Host", "Firma / narzędzie", "A", "B", "C", "Jakie dane"], rec_rows)
+    v["recipients"]["omitted"] = omitted
 
     # Ciasteczka
     ck = {}
@@ -1038,14 +1057,12 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
         for c in p["cookies"]:
             key = (c["name"], c["domain"])
             ck.setdefault(key, {"c": c, "modes": set()})["modes"].add(m)
-    ck_rows = [[n, d, expiry(e["c"], now), cookie_tool(n), *[("✔" if m in e["modes"] else "—") if m in passes else "n/d" for m in "ABC"]]
-               for (n, d), e in sorted(ck.items())]
-    ls = {k for p in passes.values() for k in (p["storage"].get("localStorage") or {})}
-    ss = {k for p in passes.values() for k in (p["storage"].get("sessionStorage") or {})}
+    ck_rows = [[n, d, expiry(e["c"], now), cookie_tool(n), *[("✔" if m in e["modes"] else "—") if m in passes else "n/d" for m in "AB"]]
+               for (n, d), e in sorted(ck.items()) if e["modes"] & {"A", "B"}]
+    accepted_only = Counter(cookie_tool(n) for (n, _), e in ck.items() if e["modes"] == {"C"})
     v["cookies"] = {
-        "table": table(["Nazwa", "Domena", "Ważność", "Narzędzie", "A", "B", "C"], ck_rows),
-        "local_storage": mask(", ".join(sorted(ls))) or "brak",
-        "session_storage": mask(", ".join(sorted(ss))) or "brak",
+        "table": table(["Nazwa", "Domena", "Ważność", "Narzędzie", "A", "B"], ck_rows),
+        "accepted_only": table(["Narzędzie", "Ciasteczka tylko w C"], [[name, count] for name, count in accepted_only.most_common()]),
     }
 
     # Prywatność
@@ -1053,8 +1070,8 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
     v["privacy"] = {
         "links": len(pr["links"]),
         "page_mentions_administrator": pr["page_mentions_administrator"],
-        "checked": table(["Tekst linku", "URL", "HTTP", "Wzmianka o administratorze"],
-                         [[c["text"], c["href"], c["status"], c["mentions_administrator"]] for c in pr["checked"]]),
+        "checked": table(["Dokument", "HTTP", "Wzmianka o administratorze"],
+                         [[c["href"], c["status"], c["mentions_administrator"]] for c in pr["checked"]]),
     }
 
     v["evidence"] = [{"file": "screenshots/00-strona.png", "title": "Strona i adres (przebieg A)"}]

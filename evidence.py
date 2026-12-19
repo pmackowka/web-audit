@@ -29,6 +29,7 @@ body { margin: 0; padding: 24px; background: #e8eaed; font: 14px/1.45 -apple-sys
 .stamp { font-size: 12px; color: #444; white-space: nowrap; }
 h1 { margin: 0; padding: 14px 18px 4px; font-size: 18px; }
 .badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; background: #fce8e6; color: #a50e0e; }
+.badge.ping { background: #e3f3ea; color: #1f7a4d; }
 .meta { padding: 4px 18px 12px; font-size: 13px; color: #444; }
 .sec { border-top: 1px solid #dadce0; }
 .sec h2 { margin: 0; padding: 7px 18px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; background: #f1f3f4; color: #5f6368; }
@@ -101,12 +102,12 @@ def _bar(url: str, stamp: str, mask) -> str:
 def _card(item: dict, page_url: str, mask) -> str:
     r, har = item["req"], item["har"]
     phase = "przed kliknięciem w baner" if r["phase"] == "przed" else "po kliknięciu w baner"
-    badge = "WYCIEK" if item["kind"] == "leak" else "BEZ ZGODY"
+    badge = {"leak": "WYCIEK", "ping": "PING ADVANCED", "consent": "BEZ ZGODY"}[item["kind"]]
     found = f"<br>Wykryto: {_hl('; '.join(item['what']), mask)}" if item["what"] else ""
     headers = [("Request Method", r["method"]), ("Status Code", str(har["status"]) if har else "?"),
                ("Resource Type", r["type"]), ("Referer", r.get("referer") or "—")]
     return f"""<div class="card">{_bar(page_url, _when(har), mask)}
-<h1>{html.escape(mask(item['title']))}<span class="badge">{badge}</span></h1>
+<h1>{html.escape(mask(item['title']))}<span class="badge {item['kind']}">{badge}</span></h1>
 <div class="meta">Przebieg {MODES[item['mode']]} · faza: {phase} · +{r['t']} s od wejścia ·
 HAR: <code>raw/{item['mode']}/network.har</code>, wpis #{har['n'] if har else '?'}{found}</div>
 <div class="sec"><h2>General</h2>{_rows([("Request URL", r["url"].split("?")[0])] + headers, mask)}</div>
