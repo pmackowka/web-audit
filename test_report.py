@@ -35,6 +35,8 @@ class ReportRenderer(unittest.TestCase):
             self.assertNotIn("<script>", html)
             self.assertIn("Ustawienia → zapis bez zgód (odmowa, 2 kliknięcia)", html)
             self.assertIn("&lt;script&gt;automatyczny&lt;/script&gt;", html)
+            self.assertIn('<h2>Podsumowanie audytora <span class="origin agent">', html)
+            self.assertIn('<h2>Consent Mode <span class="origin">', html)
             positions = [html.index(title) for title in (
                 "&lt;script&gt;krytyczna&lt;/script&gt;", "Wysoka pierwsza", "Wysoka druga", "Średnia", "Niska")]
             self.assertEqual(positions, sorted(positions))
@@ -45,7 +47,9 @@ class ReportRenderer(unittest.TestCase):
                 render_report(out, make_masker([]))
             path.unlink()
             render_report(out, make_masker([]))
-            self.assertNotIn("Podsumowanie audytora", (out / "report.html").read_text(encoding="utf-8"))
+            plain = (out / "report.html").read_text(encoding="utf-8")
+            self.assertNotIn("Podsumowanie audytora", plain)
+            self.assertNotIn('class="origin agent"', plain)
 
     def test_decision_relevant_recipients_and_cookies(self):
         url = "https://shop.example/"

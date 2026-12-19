@@ -83,7 +83,7 @@ Plansze są renderowane z przechwyconego ruchu, a nie zrzucane z DevTools — dz
 
 - `report.json` — automatyczny wynik analizy i dane tabel.
 - `report.html` — raport do otwarcia w przeglądarce, wygenerowany z JSON-a przez Jinja2.
-- `findings.json` — ocena audytora. Opcjonalna, wyświetlana pod wynikiem z najpoważniejszymi znaleziskami na początku.
+- `findings.json` — ocena audytora. Opcjonalna, wyświetlana pod wynikiem z najpoważniejszymi znaleziskami na początku. Raport oznacza sekcje: „⚙️ z kodu” i „🤖 wnioski agenta”.
 - `screenshots/` — zwijane plansze w raporcie; kliknięcie otwiera pełny obraz.
 - `raw/` — pełne dane źródłowe z przebiegów, w tym niezamaskowane dane, z wyborem stron i osiągniętymi krokami w `pass.json`.
 

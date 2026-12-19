@@ -57,6 +57,9 @@
   .evidence-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; align-items: start; }
   .evidence-grid figure { min-width: 0; margin: 0; }
   .small { color: var(--muted); font-size: 13px; }
+  .origin { display: inline-block; margin-left: 6px; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px;
+    font-size: 12px; font-weight: 500; color: var(--muted); white-space: nowrap; vertical-align: middle; }
+  .origin.agent { border-style: dashed; border-color: var(--warn); color: var(--warn); }
 </style>
 </head>
 <body>
@@ -76,17 +79,21 @@
   <p class="small">Brak danych.</p>
   {% endif %}
 {% endmacro %}
+{% set code = '<span class="origin">⚙️ z kodu</span>'|safe %}
+{% set agent = '<span class="origin agent">🤖 wnioski agenta</span>'|safe %}
 <main>
   <h1>Audyt analityki i prywatności — {{ r.slug }}</h1>
   <p class="meta">{{ r.url }} · {{ r.date }}</p>
+  <p class="small">{{ code }} liczone przez skrypt: ten sam zapis ruchu daje ten sam wynik (rozpoznawanie narzędzi i stron to heurystyki).
+  {% if review is not none %}<br>{{ agent }} ocena napisana przez agenta AI: niedeterministyczna, sprawdź ją w dowodach. Większość raportu pochodzi z kodu.{% endif %}</p>
   <div class="tile">
-    <div class="label">Wynik prywatności i zgód</div>
+    <div class="label">Wynik prywatności i zgód {{ code }}</div>
     <div class="value">{{ r.score }}/100</div>
     <div class="bar {{ 'partial' if r.score < 100 else '' }}"><span style="width: {{ r.score }}%"></span></div>
     <div class="hint">{{ r.score_detail }}. Wynik obliczony z ruchu sieciowego.</div>
   </div>
 
-  <h2>Consent Mode</h2>
+  <h2>Consent Mode {{ code }}</h2>
   <div class="consent-overview">
     <div class="tile">
       <div class="label">Tryb</div>
@@ -101,7 +108,7 @@
   </div>
 
   {% if review is not none %}
-    <h2>Podsumowanie audytora</h2>
+    <h2>Podsumowanie audytora {{ agent }}</h2>
     {% if review.summary %}<p class="summary">{{ mask(review.summary) }}</p>{% endif %}
     {% for f in review.findings %}
     <article class="finding">
@@ -126,12 +133,12 @@
     {% endif %}
   {% endif %}
 
-  <h2>Przebiegi</h2>
+  <h2>Przebiegi {{ code }}</h2>
   <p class="small">Trzy przebiegi w świeżym kontekście Chromium (pl-PL, 1440×900): A przed decyzją, B po odrzuceniu, C po akceptacji (w sklepie do pierwszego kroku checkoutu). Tokeny i dane osobowe są maskowane.</p>
   {{ table(r.passes) }}
   {% if r.skipped %}<p class="small">Pominięte przebiegi: {{ r.skipped | join(', ') }} — brak potwierdzonej decyzji w banerze zgód.</p>{% endif %}
 
-  <h2>Zgody</h2>
+  <h2>Zgody {{ code }}</h2>
   <p>CMP: {{ r.consent.cmp }} · IAB TCF (<code>__tcfapi</code>): {{ 'tak' if r.consent.tcf else 'nie' }}.</p>
   {% if r.consent.checks.rows %}<h3>Kontrole Consent Mode</h3>{{ table(r.consent.checks) }}{% endif %}
   {% if r.consent.tracking.rows %}<h3>Ruch przed zgodą i po odmowie</h3>{{ table(r.consent.tracking) }}{% endif %}
@@ -143,7 +150,7 @@
   </details>
   {% endif %}
 
-  <h2>Tagi</h2>
+  <h2>Tagi {{ code }}</h2>
   {{ table(r.tags.ids) }}
   <ul>
     <li>Wczytania skryptów GTM/gtag w przebiegu A: {{ r.tags.gtm_loads }}.</li>
@@ -152,30 +159,30 @@
     {% if r.tags.datadog_replay %}<li>Datadog Session Replay: body żądań <code>/api/v2/replay</code> to blob multipart. Playwright go nie zapisuje, więc ocena dotyczy faktu wysyłki.</li>{% endif %}
   </ul>
 
-  <h2>Wycieki danych do zewnętrznych hostów</h2>
+  <h2>Wycieki danych do zewnętrznych hostów {{ code }}</h2>
   <p class="small">Szukane: token z URL, e-maile, telefony w URL żądania, nagłówku Referer i body.</p>
   {{ table(r.leaks) }}
 
-  <details><summary>Odbiorcy danych ({{ r.recipients.rows|length }} istotnych hostów)</summary>
+  <details><summary>Odbiorcy danych ({{ r.recipients.rows|length }} istotnych hostów) {{ code }}</summary>
   <p class="small">Hosty spoza domeny <code>{{ r.site_host }}</code>. Liczby oznaczają żądania w przebiegach A/B/C.</p>
   {{ table(r.recipients) }}
   {% if r.recipients.omitted %}<p class="small">Pozostałe hosty: {{ r.recipients.omitted }} (bez wykrytych identyfikatorów, wycieku lub istotnej aktywności przed zgodą / po odmowie).</p>{% endif %}
   </details>
 
-  <details><summary>Ciasteczka i storage ({{ r.cookies.table.rows|length }} w A lub B)</summary>
+  <details><summary>Ciasteczka i storage ({{ r.cookies.table.rows|length }} w A lub B) {{ code }}</summary>
   <p class="small">Ciasteczka obecne na końcu przebiegu A lub B. Narzędzie przypisane heurystycznie po nazwie. Pełne dane cookies i storage są w raw/.</p>
   {{ table(r.cookies.table) }}
   {% if r.cookies.accepted.rows %}<h3>Ciasteczka po akceptacji</h3>{{ table(r.cookies.accepted) }}{% endif %}
   </details>
 
-  <h2>Polityka prywatności i administrator danych</h2>
+  <h2>Polityka prywatności i administrator danych {{ code }}</h2>
   <ul>
     <li>Linki o prywatności/cookies na stronie: {{ r.privacy.links }}.</li>
     <li>Strona wprost wskazuje administratora danych: {{ 'tak' if r.privacy.page_mentions_administrator else 'nie znaleziono' }}.</li>
   </ul>
   {{ table(r.privacy.checked) }}
 
-  <h2>Warstwa danych i zdarzenia</h2>
+  <h2>Warstwa danych i zdarzenia {{ code }}</h2>
   <p class="small">Przebieg {{ r.data_layer.mode }}. Punkt odniesienia: <a href="https://developers.google.com/analytics/devguides/collection/ga4/reference/events">publiczna referencja zdarzeń GA4</a>. Nie mamy tracking planu firmy. Brak zdarzenia oznacza brak w obserwowanym ruchu, bez oceny wymagań firmy.</p>
   <p>Lista: {{ r.data_layer.selection.list }}<br>Produkt: {{ r.data_layer.selection.product }}</p>
   <h3>Ścieżka zakupowa — {{ r.data_layer.journey.status }}</h3>
@@ -192,7 +199,7 @@
   {% endif %}
   {% if r.data_layer.custom.rows %}<details><summary>Pozostałe zdarzenia, w tym własne ({{ r.data_layer.custom.rows|length }})</summary>{{ table(r.data_layer.custom) }}</details>{% endif %}
 
-  <details><summary>Dowody ({{ r.evidence|length }} plansz)</summary>
+  <details><summary>Dowody ({{ r.evidence|length }} plansz) {{ code }}</summary>
   <p class="small">Plansze z przechwyconego ruchu (HAR) pokazują adres strony, czas wysłania, numer wpisu w HAR i parametry żądania z podświetlonymi danymi.</p>
   <div class="evidence-grid">
   {% for item in r.evidence %}
