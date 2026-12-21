@@ -178,11 +178,11 @@
   {% if r.network %}
   <h2>Żądania sieciowe {{ code }}</h2>
   <p class="small">Pełny zapis ruchu: <code>raw/&lt;przebieg&gt;/network.har</code> (HAR <strong>niesanitized</strong>: zawiera cookies, <code>Set-Cookie</code>, nagłówki i treść odpowiedzi, nie do publikacji) oraz <a href="network.csv">network.csv</a> (zamaskowany, bez nagłówków i ciał; kolumny: przebieg, lp = numer wpisu w HAR, sekundy od pierwszego żądania, faza, bajty body, <code>cid</code>, zdarzenie GA4). Pełny CSV: <code>raw/&lt;przebieg&gt;/network.csv</code>. Liczba żądań: {% for m, n in r.network.counts.items() %}{{ m }} = {{ n }}{{ ', ' if not loop.last }}{% endfor %}. Rozmiar to bajty body wysłanego żądania (<code>bodySize</code> albo <code>Content-Length</code>).</p>
-  <h3>Pierwsza sekunda przebiegu A, żądania do rozpoznanych narzędzi ({{ r.network.first_total }})</h3>
+  <details><summary>Pierwsza sekunda przebiegu A, żądania do rozpoznanych narzędzi ({{ r.network.first_total }})</summary>
   {{ table(r.network.first) }}
   {% if r.network.first_total > r.network.first.rows|length %}<p class="small">Pokazano {{ r.network.first.rows|length }} pierwszych, reszta w CSV.</p>{% endif %}
-  <h3>Największe wysłane paczki</h3>
-  {{ table(r.network.biggest) }}
+  </details>
+  <details><summary>Największe wysłane paczki</summary>{{ table(r.network.biggest) }}</details>
   {% if r.network.replay.count %}<p>Ścieżka <code>/replay</code> (Session Replay): {{ r.network.replay.count }} żądań, {{ r.network.replay.bytes }} B w body.{% if not r.network.replay.bytes %} Brak rozmiaru w HAR: body multipart nie jest zapisywane.{% endif %}</p>{% endif %}
   {% endif %}
 

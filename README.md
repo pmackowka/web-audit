@@ -30,7 +30,6 @@ make audit-open URL=https://example.com             # audyt i od razu raport w C
 # audyt z dodatkowymi stronami sklepu (kategoria, produkt)
 make audit URL=https://example.com EXTRA="https://example.com/kategoria https://example.com/produkt"
 make rebuild SLUG=example                           # raport od nowa z zebranych danych, bez wchodzenia na stronę
-make har URL=https://example.com                    # samo HAR i CSV żądań jednej strony: wczytanie i przewinięcie, bez klikania
 ```
 
 Bezpośrednie uruchomienie skryptu pozwala podać opcje maskowania `--mask "Jan Kowalski"` i `--headed`:
@@ -71,8 +70,8 @@ Plansze są renderowane z przechwyconego ruchu, a nie zrzucane z DevTools — dz
 - `raw/<przebieg>/network.har` — pełny HAR z treścią. **Niesanitized**: zawiera cookies, `Set-Cookie`, nagłówki i ciała odpowiedzi, więc zostaje lokalnie (Chrome w trybie sanitized usuwa tylko cookies i nagłówki `authorization`/`cookie`, [Log.ts](https://github.com/chromedevtools/devtools-frontend/blob/main/front_end/models/har/Log.ts)).
 - `raw/<przebieg>/network.csv` — jeden wiersz na wpis HAR (`lp` = „wpis #n” z plansz), pełny URL bez maskowania.
 - `network.csv` obok raportu — wszystkie przebiegi, zamaskowany (tokeny, e-maile, telefony, klucze `dd-api-key`/`token`/`key` w query). Bez nagłówków i ciał.
-- Kolumna `bajtow` to rozmiar body wysłanego żądania (`bodySize`, a gdy HAR go nie ma — `Content-Length`). `faza` (przed/po banerze) tylko w pełnym audycie.
-- `make har` zapisuje to samo dla jednego wczytania w `reports/<data>-<slug>-har/` (przebieg `A`, bez klikania i bez raportu).
+- Kolumna `bajtow` to rozmiar body wysłanego żądania (`bodySize`, a gdy HAR go nie ma — `Content-Length`). `faza` = przed/po kliknięciu w baner.
+- Wszystko powstaje w ramach `make audit`; osobnej komendy nie ma.
 - Zrzuty nie mają nałożonego tekstu; datę niesie nazwa katalogu i `startedDateTime` w HAR.
 
 ## Jak czytać raport
