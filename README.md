@@ -4,7 +4,7 @@
 make audit-open URL=https://www.sklep.example SLUG=sklep
 ```
 
-Jedna komenda: audyt, raport i otwarcie go w Chrome. `SLUG` to nazwa folderu (opcjonalny, domyślnie domena bez `www.`). Raport z oceną audytora powstaje potem w Claude Code: `/analytics-audit https://www.sklep.example sklep`.
+Jedna komenda: audyt, ocena audytora (Claude Code w tle), raport i otwarcie go w Chrome. `SLUG` to nazwa folderu (opcjonalny, domyślnie domena bez `www.`).
 
 Audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent Mode v2, zgody, ciasteczka, odbiorcy danych, wycieki tokenów i danych osobowych.
 
@@ -17,10 +17,11 @@ make setup                                          # raz: środowisko i Chromiu
 make audit-open URL=https://www.sklep.example SLUG=sklep
 ```
 
-Co się dzieje po drugiej komendzie (około 8 minut):
+Co się dzieje po drugiej komendzie (około 12 minut):
 1. Trzy wczytania strony: A przed decyzją o zgodach, B po odrzuceniu, C po akceptacji.
-2. Folder `reports/<dzisiejsza data>-sklep/`: `report.html`, `report.json`, `network.csv` (zamaskowany), `screenshots/` i `raw/` (HAR, pełne CSV, cookies; tylko lokalnie).
-3. Raport otwiera się w Chrome. Kolejny audyt tej samej strony w innym dniu powstaje w nowym folderze z nową datą, więc raporty można porównać.
+2. Ocena audytora: `claude -p` czyta dane z folderu i zapisuje `findings.json` (około 3 minut, zużywa limit subskrypcji Claude).
+3. Folder `reports/<dzisiejsza data>-sklep/`: `report.html`, `report.json`, `findings.json`, `network.csv` (zamaskowany), `screenshots/` i `raw/` (HAR, pełne CSV, cookies; tylko lokalnie).
+4. Raport otwiera się w Chrome. Kolejny audyt tej samej strony w innym dniu powstaje w nowym folderze z nową datą, więc raporty można porównać.
 
 Inne komendy: `make help`.
 

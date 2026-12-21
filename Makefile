@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/bash
-.PHONY: help setup test audit rebuild open-report audit-open
+.PHONY: help setup test audit review rebuild open-report audit-open
 
 export URL SLUG EXTRA
 
@@ -34,5 +34,15 @@ open-report: ## Otwiera najnowszy raport w Chrome (opcjonalnie SLUG=...)
 	report=$$(ls -t "$${files[@]}" | head -n 1); \
 	echo "Otwieram $$report"; open -a 'Google Chrome' "$$report"
 
-audit-open: audit ## Audyt i otwarcie jego raportu w Chrome
+review: ## Ocena audytora (claude -p) w najnowszym raporcie (opcjonalnie SLUG=...)
+	@report=$$(ls -dt reports/????-??-??-$${SLUG:-*}/ 2>/dev/null | head -n 1); \
+	test -n "$$report" || { echo 'Brak raportu w reports/'; exit 1; }; report=$${report%/}; \
+	echo "Ocena audytora: $$report"; \
+	claude -p "Przeczytaj CLAUDE.md. Raport już istnieje w $$report (nie uruchamiaj audit.py, nie używaj przeglądarki). Wykonaj kroki 3-5 procedury i zapisz ocenę w $$report/findings.json zgodnie ze schematem. Nic innego nie zapisuj." \
+	  --permission-mode dontAsk --max-turns 80 \
+	  --allowedTools "Read" "Glob" "Grep" "Edit(/$$report/findings.json)" </dev/null >/dev/null; \
+	test -f "$$report/findings.json" || { echo 'Ocena audytora nie powstała'; exit 1; }; \
+	$(MAKE) rebuild SLUG=$${report#reports/????-??-??-}
+
+audit-open: audit review ## Audyt, ocena audytora i otwarcie raportu w Chrome
 	@$(MAKE) open-report
