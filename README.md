@@ -1,10 +1,10 @@
 # web-audit
 
 ```bash
-make audit-open URL=https://www.example.com
+make audit-open URL=https://www.sklep.example SLUG=sklep
 ```
 
-Jedna komenda: audyt strony, raport `reports/<data>-<domena>/report.html` i otwarcie go w Chrome (przed pierwszym uruchomieniem `make setup`). Raport z oceną audytora — lista poprawek od najważniejszej — powstaje w Claude Code: `/analytics-audit https://www.example.com`.
+Jedna komenda: audyt, raport i otwarcie go w Chrome. `SLUG` to nazwa folderu (opcjonalny, domyślnie domena bez `www.`). Raport z oceną audytora powstaje potem w Claude Code: `/analytics-audit https://www.sklep.example sklep`.
 
 Audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent Mode v2, zgody, ciasteczka, odbiorcy danych, wycieki tokenów i danych osobowych.
 
@@ -13,32 +13,16 @@ Diagramy (⚙️ kod, 🤖 agent AI): [`uml-diagram.md`](uml-diagram.md) (sekwen
 ## Uruchomienie audytu
 
 ```bash
-make setup                                          # raz: środowisko i przeglądarka
-make audit URL=https://example.com SLUG=example     # audyt i raport (SLUG = nazwa folderu, opcjonalny)
-# SLUG to sama nazwa folderu raportu (datę audyt dodaje sam), np. dla księgarni:
-#   make audit URL=https://www.ksiegarnia.example SLUG=ksiegarnia   ->  reports/<data>-ksiegarnia/
-# bez SLUG folder nazywa się jak domena: reports/<data>-ksiegarnia.example/
-make open-report SLUG=example                       # otwiera raport w Chrome
+make setup                                          # raz: środowisko i Chromium
+make audit-open URL=https://www.sklep.example SLUG=sklep
 ```
 
-Pozostałe skróty:
+Co się dzieje po drugiej komendzie (około 8 minut):
+1. Trzy wczytania strony: A przed decyzją o zgodach, B po odrzuceniu, C po akceptacji.
+2. Folder `reports/<dzisiejsza data>-sklep/`: `report.html`, `report.json`, `network.csv` (zamaskowany), `screenshots/` i `raw/` (HAR, pełne CSV, cookies; tylko lokalnie).
+3. Raport otwiera się w Chrome. Kolejny audyt tej samej strony w innym dniu powstaje w nowym folderze z nową datą, więc raporty można porównać.
 
-```bash
-make help                                           # lista komend
-make test                                           # testy kodu, bez wchodzenia na strony
-make audit-open URL=https://example.com             # audyt i od razu raport w Chrome
-# audyt z dodatkowymi stronami sklepu (kategoria, produkt)
-make audit URL=https://example.com EXTRA="https://example.com/kategoria https://example.com/produkt"
-make rebuild SLUG=example                           # raport od nowa z zebranych danych, bez wchodzenia na stronę
-```
-
-Bezpośrednie uruchomienie skryptu pozwala podać opcje maskowania `--mask "Jan Kowalski"` i `--headed`:
-
-```bash
-uv run audit.py https://example.com --slug example --mask "Jan Kowalski"
-```
-
-W Claude Code: `/analytics-audit <url> <firma>` — uruchamia skrypt i uzupełnia ocenę audytora.
+Inne komendy: `make help`.
 
 ## Co sprawdza
 
