@@ -23,7 +23,7 @@ sequenceDiagram
     Note over A,RP: Etap 1: uruchomienie
 
     alt w terminalu
-        A->>AU: make audit albo make audit-open z URL
+        A->>AU: make audit-open z URL (audyt, ocena, raport)
     else w Claude Code
         A->>AG: /analytics-audit URL
         AG->>AU: uv run audit.py URL
@@ -84,6 +84,7 @@ sequenceDiagram
     AU->>EV: plansze dowodowe z HAR
     EV->>RP: screenshots
     AU->>RP: report.json
+    AU->>RP: network.csv (pełny w raw, zamaskowany obok raportu)
     AU->>R: render_report
     R->>RP: odczytaj findings.json, jeśli istnieje
     RP--)R: ocena agenta albo brak pliku
@@ -91,7 +92,8 @@ sequenceDiagram
 
     Note over A,RP: Etap 4: 🤖 ocena agenta, niedeterministycznie
 
-    opt uruchomienie przez /analytics-audit
+    opt ocena agenta (make audit-open, make review albo /analytics-audit)
+        AU->>AG: make review: claude -p, tylko Read, Glob, Grep i zapis findings.json
         AG->>RP: 🤖 odczytaj i zweryfikuj raport, plansze i raw
         RP--)AG: dane z trzech przebiegów
         AG->>RP: 🤖 zapisz findings.json
