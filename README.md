@@ -30,6 +30,7 @@ make audit-open URL=https://example.com             # audyt i od razu raport w C
 # audyt z dodatkowymi stronami sklepu (kategoria, produkt)
 make audit URL=https://example.com EXTRA="https://example.com/kategoria https://example.com/produkt"
 make rebuild SLUG=example                           # raport od nowa z zebranych danych, bez wchodzenia na stronę
+make har URL=https://example.com                    # samo HAR i CSV żądań jednej strony: wczytanie i przewinięcie, bez klikania
 ```
 
 Bezpośrednie uruchomienie skryptu pozwala podać opcje maskowania `--mask "Jan Kowalski"` i `--headed`:
@@ -65,6 +66,15 @@ Poza tą ścieżką interakcje ograniczają się do przewijania i banera zgód. 
 
 Plansze są renderowane z przechwyconego ruchu, a nie zrzucane z DevTools — dzięki temu są powtarzalne i zamaskowane. Weryfikacja: „wpis #n” = n-te żądanie w `raw/<przebieg>/network.har` (liczone od 1); po imporcie HAR do DevTools (Network → Import HAR) szukaj po URL i czasie z planszy.
 
+## Zapis żądań (HAR i CSV)
+
+- `raw/<przebieg>/network.har` — pełny HAR z treścią. **Niesanitized**: zawiera cookies, `Set-Cookie`, nagłówki i ciała odpowiedzi, więc zostaje lokalnie (Chrome w trybie sanitized usuwa tylko cookies i nagłówki `authorization`/`cookie`, [Log.ts](https://github.com/chromedevtools/devtools-frontend/blob/main/front_end/models/har/Log.ts)).
+- `raw/<przebieg>/network.csv` — jeden wiersz na wpis HAR (`lp` = „wpis #n” z plansz), pełny URL bez maskowania.
+- `network.csv` obok raportu — wszystkie przebiegi, zamaskowany (tokeny, e-maile, telefony, klucze `dd-api-key`/`token`/`key` w query). Bez nagłówków i ciał.
+- Kolumna `bajtow` to rozmiar body wysłanego żądania (`bodySize`, a gdy HAR go nie ma — `Content-Length`). `faza` (przed/po banerze) tylko w pełnym audycie.
+- `make har` zapisuje to samo dla jednego wczytania w `reports/<data>-<slug>-har/` (przebieg `A`, bez klikania i bez raportu).
+- Zrzuty nie mają nałożonego tekstu; datę niesie nazwa katalogu i `startedDateTime` w HAR.
+
 ## Jak czytać raport
 
 `reports/RRRR-MM-DD-<firma>/report.html` (cały katalog `reports/` jest ignorowany przez Git):
@@ -77,6 +87,7 @@ Plansze są renderowane z przechwyconego ruchu, a nie zrzucane z DevTools — dz
 - **Warstwa danych i zdarzenia** — punktem odniesienia jest [aktualna publiczna referencja zdarzeń GA4](https://developers.google.com/analytics/devguides/collection/ga4/reference/events) i [pomiar e-commerce](https://developers.google.com/analytics/devguides/collection/ga4/ecommerce). Tracking planu firmy nie mamy. Macierz porównuje typ strony i zdarzenie z obserwacjami dataLayer oraz żądań collect w C po akceptacji, a przy braku C w A. Typ pochodzi z treści lub jawnej deklaracji w dataLayer; starsze raw/ bez potwierdzonego typu pozostaje nieustalone. Brak danych nie jest zarzutem. Ścieżka rejestruje osiągnięte kroki; `purchase` oraz kroki poza zakresem lub niewykonane są niesprawdzone.
 - **Parametry** — jeden wiersz na zdarzenie × parametr, z liczbą poprawnych, brakujących i błędnych wystąpień w dataLayer i w żądaniach. Sprawdzamy `items`, identyfikator lub nazwę produktu, `price`, `value` i warunkowo `currency`, parametry list i promocji. Porównujemy zaobserwowane wartości w obrębie strony i identyfikatora pomiaru, gdy da się dopasować liczbę wystąpień. Krótki format `prN`/`ep`/`epn`/`cu` w collect odczytujemy heurystycznie, bo nie jest publicznym kontraktem API. Waga dotyczy potwierdzonego braku parametru wymaganego przez referencję lub jednoznacznego skutku dla raportowania. Pozostałe zdarzenia, w tym własne, są informacyjne.
 - **Odbiorcy i ciasteczka** — skrócone, zwijane tabele pokazują istotny ruch i identyfikatory oraz ciasteczka w A lub B. Przebieg C ma podsumowanie liczby ciasteczek na narzędzie; pełne dane zostają w raw/.
+- **Żądania sieciowe** — pierwsza sekunda przebiegu A (żądania do rozpoznanych narzędzi), największe wysłane paczki i liczba żądań `/replay` (Session Replay). Pełna lista w `network.csv`.
 - **Wycieki** — token z URL, e-mail lub telefon w URL, Refererze albo body żądania do obcej domeny.
 - Tokeny i dane osobowe w raporcie są zamaskowane (`abcd…`). Surowe dane zostają lokalnie w `raw/` (w `.gitignore`).
 

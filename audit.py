@@ -28,6 +28,8 @@ from urllib.parse import parse_qsl, unquote, urldefrag, urlsplit
 from playwright.sync_api import TimeoutError as PWTimeout
 from playwright.sync_api import sync_playwright
 
+from network import har_rows, summary, write_network
+
 from evidence import render_evidence
 from data_layer import ECOM_EVENTS, VALUE_EVENTS, UA_KEYS, NUMERIC, build_data_layer, is_num
 from report import render_report
@@ -1267,6 +1269,14 @@ def build_report(url, slug, date, passes, secrets, evidence) -> dict:
                          [[c["href"], c["status"], c["mentions_administrator"]] for c in pr["checked"]]),
     }
 
+    nets = {m: p["net"] for m, p in passes.items() if p.get("net")}
+    if nets:
+        net = summary(nets, lambda u: classify(u)[0])
+        v["network"] = {
+            "counts": net["counts"], "first_total": net["first_total"], "replay": net["replay"],
+            "first": table(["s", "narzędzie", "domena", "ścieżka", "kod", "bajty"], net["first"]),
+            "biggest": table(["przebieg", "faza", "domena", "ścieżka", "bajty"], net["biggest"]),
+        }
     v["evidence"] = [{"file": "screenshots/00-strona.png", "title": "Strona i adres (przebieg A)"}]
     v["evidence"] += [{"file": f"screenshots/{e['file']}", "title": mask(e["title"])} for e in evidence]
     return v
@@ -1324,6 +1334,9 @@ def main():
     for p in passes.values():  # liczone raz na przebieg, używane w planszach i raporcie
         p["ga4"] = ga4_hits(p["requests"])
         p["leaks"] = leak_hits(p["requests"], site_host, secrets)
+    for m, p in passes.items():
+        p["net"] = har_rows(out / "raw" / m / "network.har", m, p["requests"])
+    write_network(out, {m: p["net"] for m, p in passes.items()}, make_masker(secrets))
     evidence = select_evidence(passes, out)
     render_evidence(evidence, passes, args.url, out, make_masker(secrets))
     report = build_report(args.url, args.slug, out.name[:10], passes, secrets, evidence)

@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/bash
-.PHONY: help setup test audit rebuild open-report audit-open
+.PHONY: help setup test audit har rebuild open-report audit-open
 
 export URL SLUG EXTRA
 
@@ -20,6 +20,11 @@ audit: ## Audyt (URL=... [SLUG=...] [EXTRA="url url"])
 	for url in "$${urls[@]}"; do args+=(--extra-url "$$url"); done; \
 	if [[ -n "$$SLUG" ]]; then args+=(--slug "$$SLUG"); fi; \
 	uv run audit.py "$$URL" "$${args[@]}"
+
+har: ## Samo HAR i CSV żądań jednej strony, bez klikania (URL=... [SLUG=...])
+	@test -n "$$URL" || { echo 'Podaj URL'; exit 2; }
+	@args=(); if [[ -n "$$SLUG" ]]; then args+=(--slug "$$SLUG"); fi; \
+	uv run har.py "$$URL" "$${args[@]}"
 
 rebuild: ## Odbudowa raportu z raw/ (SLUG=... [URL=...])
 	@test -n "$$SLUG" || { echo 'Podaj SLUG'; exit 2; }
