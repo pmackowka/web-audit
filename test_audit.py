@@ -5,13 +5,19 @@ import unittest
 from pathlib import Path
 
 from audit import (default_slug, CONSENT_STATE_JS, EMAIL_RE, check_privacy, click_consent_button, find_consent_buttons, find_secrets, ga4_hits, har_entries, leak_hits,
-                   load_passes, make_masker, validate_ecommerce, classify_consent, privacy_score)
+                   load_passes, make_masker, pass_challenge, validate_ecommerce, classify_consent, privacy_score)
 from evidence import _snippets
 
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"
 
 
 class AuditParsers(unittest.TestCase):
+    def test_cloudflare_challenge_stops_headless_audit(self):
+        class Response:
+            headers = {"cf-mitigated": "challenge"}
+        with self.assertRaises(SystemExit):
+            pass_challenge(None, Response(), headed=False)
+
     def test_find_secrets_takes_token_not_slug(self):
         self.assertEqual(find_secrets("https://x.pl/psychometry-test/0a1b2c3d4e?lang=pl", []), ["0a1b2c3d4e"])
 

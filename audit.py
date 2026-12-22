@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urldefrag, urlsplit
 
 from playwright.sync_api import TimeoutError as PWTimeout
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
 from network import har_rows, summary, write_network
@@ -362,7 +363,7 @@ def safe_eval(page, js):
             return None
 
 
-def run_pass(browser, url: str, mode: str, out: Path, mask_texts: list[str], extra_urls: list[str], selection=None) -> dict:
+def run_pass(browser, url: str, mode: str, out: Path, mask_texts: list[str], extra_urls: list[str], selection=None, headed=False) -> dict:
     raw = out / "raw" / mode
     raw.mkdir(parents=True, exist_ok=True)
     context = browser.new_context(locale="pl-PL", viewport=VIEWPORT, record_har_path=raw / "network.har",
@@ -383,7 +384,7 @@ def run_pass(browser, url: str, mode: str, out: Path, mask_texts: list[str], ext
     context.on("request", on_request)
     page = context.new_page()
     res = {"mode": mode, "final_url": url, "click": None, "buttons": {"reject": None, "accept": None}, "cmp_ui": None,
-           "datalayer": [], "globals": {}, "storage": {}, "cookies": [], "requests": requests, "errors": [],
+           "headed": headed, "datalayer": [], "globals": {}, "storage": {}, "cookies": [], "requests": requests, "errors": [],
            "consent": {"before": None, "after": None}, "selection": selection or {"list": None, "product": None}}
     try:
         _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase)
@@ -397,6 +398,26 @@ def run_pass(browser, url: str, mode: str, out: Path, mask_texts: list[str], ext
             (raw / f"{name}.json").write_text(json.dumps(res[name], ensure_ascii=False, indent=2))
         (raw / "pass.json").write_text(json.dumps({k: v for k, v in res.items() if k not in ("requests", "cookies", "storage", "datalayer", "consent")}, ensure_ascii=False, indent=2))
     return res
+
+
+def is_challenge(response) -> bool:
+    return bool(response) and response.headers.get("cf-mitigated") == "challenge"
+
+
+def pass_challenge(page, response, headed: bool) -> None:
+    """Weryfikację Cloudflare potwierdza wyłącznie człowiek w oknie --headed; bez tego audyt nie ma czego oceniać."""
+    if not is_challenge(response):
+        return
+    if headed:
+        print("  Cloudflare: potwierdź weryfikację w oknie przeglądarki (czekam 3 min)")
+        try:  # czekamy na pierwszy dokument strony, który nie jest już weryfikacją
+            page.wait_for_event("response", lambda r: r.request.is_navigation_request()
+                                and r.frame == page.main_frame and r.ok and not is_challenge(r), timeout=180_000)
+            page.wait_for_load_state("load")
+            return
+        except PlaywrightError:
+            pass
+    raise SystemExit("Audyt przerwany: weryfikacja Cloudflare, raport bez punktacji. Uruchom z --headed i potwierdź ją ręcznie.")
 
 
 def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase):
@@ -420,7 +441,7 @@ def _run_steps(page, context, url, mode, raw, mask_texts, extra_urls, res, phase
           window.addEventListener('click', () => snapshot('click'));
           window.addEventListener('pagehide', () => snapshot('pagehide'));
         }})()""")
-    page.goto(url, wait_until="load", timeout=60_000)
+    pass_challenge(page, page.goto(url, wait_until="load", timeout=60_000), res["headed"])
     wait_idle(page, 8)
     res["final_url"] = page.url
     if mode == "A":  # jeden zrzut strony — tło planszy kontekstowej 00-strona.png
@@ -1363,12 +1384,12 @@ def capture(url: str, out: Path, secrets: list[str], headed: bool, extra_urls: l
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=not headed)
         print("Przebieg A: bez interakcji")
-        passes["A"] = run_pass(browser, url, "A", out, secrets, extra_urls)
+        passes["A"] = run_pass(browser, url, "A", out, secrets, extra_urls, headed=headed)
         for mode, kind in (("B", "reject"), ("C", "accept")):
             if passes["A"]["buttons"][kind]:
                 print(f"Przebieg {mode}: klik „{kind}”")
                 chosen = extra_urls or [u for u in passes["A"]["selection"].values() if u and u != passes["A"]["final_url"]]
-                res = run_pass(browser, url, mode, out, secrets, chosen, passes["A"]["selection"])
+                res = run_pass(browser, url, mode, out, secrets, chosen, passes["A"]["selection"], headed)
                 if res["click"]:
                     passes[mode] = res
                 else:  # przycisk nie pojawił się w tym przebiegu — nie udajemy „po odrzuceniu/akceptacji”
