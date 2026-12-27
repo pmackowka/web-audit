@@ -8,6 +8,8 @@ Jedna komenda: audyt, ocena audytora (Claude Code w tle), raport i otwarcie go w
 
 Audyt wdrożenia analityki i prywatności na stronie WWW: tagi, Consent Mode v2, zgody, ciasteczka, odbiorcy danych, wycieki tokenów i danych osobowych.
 
+> **Status:** projekt ukończony, nie jest już rozwijany.
+
 Diagramy (⚙️ kod, 🤖 agent AI): [`uml-diagram.md`](uml-diagram.md) (sekwencja UML), [`bpmn-diagram.svg`](bpmn-diagram.svg) (proces, BPMN 2.0; źródło do otwarcia w [demo.bpmn.io](https://demo.bpmn.io): [`bpmn-diagram.bpmn`](bpmn-diagram.bpmn)).
 
 ## Uruchomienie audytu
